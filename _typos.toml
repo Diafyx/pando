@@ -1,0 +1,5 @@
+# Configuration for typos, the spelling check run by `cargo xtask typos`.
+# Documentation: https://github.com/crate-ci/typos
+
+[files]
+extend-exclude = ["LICENSE", "crates/*/LICENSE", "Cargo.lock"]

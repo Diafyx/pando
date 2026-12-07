@@ -1,0 +1,23 @@
+[package]
+name = "pando-db"
+description = "Copy-on-write branching for SQLite, built for AI agents and RL environments"
+readme = "README.md"
+keywords = ["sqlite", "database", "branching", "copy-on-write"]
+categories = ["database"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+# What `cargo package` puts in the crate, and so what crates.io publishes.
+include = ["/src/**/*.rs", "/README.md", "/LICENSE", "/NOTICE"]
+
+# Installed as `pando-db`, imported as `pando`, like the Python package.
+[lib]
+name = "pando"
+
+[dependencies]
+
+[lints]
+workspace = true
