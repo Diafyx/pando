@@ -43,6 +43,7 @@ jobs:
     outputs:
       rust: ${{ steps.select.outputs.rust }}
       python: ${{ steps.select.outputs.python }}
+      pr-size: ${{ steps.select.outputs.pr-size }}
       allowed-skips: ${{ steps.select.outputs.allowed-skips }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -189,12 +190,58 @@ jobs:
           restore-keys: cargo-${{ runner.os }}-python-
       - run: cargo xtask python
 
+  # Sets exactly one size/* label from the changed lines (files marked
+  # linguist-generated, such as the lock files, do not count), and fails a
+  # size/XXL pull request whose "Why is this PR large?" section is empty.
+  pr-size:
+    name: pr-size
+    needs: changes
+    if: needs.changes.outputs.pr-size == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write # adds and removes the size/* label
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install Rust
+        run: rustup toolchain install
+      # Read the description now rather than from the event payload, so an
+      # edited description counts when the job is re-run.
+      - run: gh api "repos/$REPO/pulls/$PR" --jq '.body // ""' > "$RUNNER_TEMP/pr-body.md"
+      - id: size
+        run: cargo xtask pr-size
+        env:
+          COMPARE: origin/${{ github.base_ref }}
+          PR_BODY: ${{ runner.temp }}/pr-body.md
+      # Tokens for pull requests from forks are read-only, so only label ours.
+      - name: Set the size label
+        if: >-
+          ${{ !cancelled() && steps.size.outputs.label != ''
+          && github.event.pull_request.head.repo.full_name == github.repository }}
+        env:
+          LABEL: ${{ steps.size.outputs.label }}
+        run: |
+          for old in $(gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name | select(startswith("size/"))'); do
+            if [[ "$old" != "$LABEL" ]]; then
+              gh api --method DELETE "repos/$REPO/issues/$PR/labels/${old//\//%2F}" --silent
+            fi
+          done
+          gh api "repos/$REPO/issues/$PR/labels" --field "labels[]=$LABEL" --silent
+
   # The single required check. It passes only if every job succeeded or was
   # skipped because `changes` did not select it.
   ci-gate:
     name: ci-gate
     if: always()
-    needs: [changes, lint, rust, python]
+    needs: [changes, lint, rust, python, pr-size]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
