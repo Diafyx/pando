@@ -23,3 +23,14 @@ Thumbs.db
 # Rust build output
 /target/
 **/*.rs.bk
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.so
+*.pyd
+/dist/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/

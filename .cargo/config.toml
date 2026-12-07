@@ -1,2 +1,4 @@
 [alias]
-xtask = "run --quiet --package xtask --"
+# --locked: never change Cargo.lock as a side effect. After editing a
+# dependency, update the lock file on purpose with `cargo update -p <crate>`.
+xtask = "run --quiet --locked --package xtask --"
