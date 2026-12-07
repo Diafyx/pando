@@ -5,6 +5,10 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  # Every day, so the macOS jobs that pull requests skip still run, even on
+  # days without a merge.
+  schedule:
+    - cron: "23 4 * * *"
 
 permissions:
   contents: read
@@ -120,7 +124,9 @@ jobs:
 
   # The workspace tests on Linux, macOS and Windows, with the toolchain that
   # rust-toolchain.toml names (stable) and with the minimum supported version
-  # (rust-version in Cargo.toml).
+  # (rust-version in Cargo.toml). GitHub has few macOS runners, so a pull
+  # request skips macOS with the minimum version, unless it is labelled
+  # ci:full. Pushes to main, manual runs and the daily run include it.
   rust:
     name: rust (${{ matrix.os }}, ${{ matrix.toolchain }})
     needs: changes
@@ -132,6 +138,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         toolchain: [stable, msrv]
+        exclude: ${{ fromJSON((github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full')) && '[{"os":"macos-latest","toolchain":"msrv"}]' || '[]') }}
     env:
       TASK: ${{ matrix.toolchain == 'msrv' && 'msrv' || 'test' }}
     steps:
@@ -156,6 +163,7 @@ jobs:
 
   # The Python package on Linux, macOS and Windows, with the oldest and the
   # newest supported Python. uv downloads the Python that UV_PYTHON names.
+  # As in the rust job, a pull request skips one macOS leg: the oldest Python.
   python:
     name: python (${{ matrix.os }}, ${{ matrix.python }})
     needs: changes
@@ -167,6 +175,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.10", "3.15"]
+        exclude: ${{ fromJSON((github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full')) && '[{"os":"macos-latest","python":"3.10"}]' || '[]') }}
     env:
       UV_PYTHON: ${{ matrix.python }}
     steps:
