@@ -1,0 +1,36 @@
+# Template copy: rename this file to dependabot.yml once the repository has a
+# workflow in .github/workflows (README checklist step 5), then delete this
+# comment. Dependabot only reads dependabot.yml, and its github-actions entry
+# fails while there are no workflows to update.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # Add the entry for this repository's language. Valid ecosystems include:
+  #   npm, uv, pip, gradle, maven, gomod, cargo
+  #
+  # - package-ecosystem: npm
+  #   directory: /
+  #   schedule:
+  #     interval: weekly
+  #     day: monday
+  #   open-pull-requests-limit: 5
+  #   commit-message:
+  #     prefix: deps
+  #     prefix-development: deps-dev
+  #   groups:
+  #     production:
+  #       dependency-type: production
+  #       update-types: [minor, patch]
+  #     development:
+  #       dependency-type: development
+  #       update-types: [minor, patch]
