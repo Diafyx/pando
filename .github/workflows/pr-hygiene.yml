@@ -1,0 +1,40 @@
+name: PR hygiene
+
+# Checks the pull request rules: title, branch name, linked open issue, labels,
+# milestone and template headings (cargo xtask pr-hygiene). Runs again
+# whenever one of those can change.
+on: # zizmor: ignore[concurrency-limits] -- see the note below
+  pull_request:
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled, milestoned, demilestoned]
+
+permissions:
+  contents: read
+
+# No concurrency group on purpose: xtask reads the pull request's current
+# state, so every run checks the finished pull request. Cancelling older runs
+# would leave "cancelled" entries that GitHub counts as failing checks.
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  pr-hygiene:
+    name: pr-hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read # reads the linked issues' state and milestone
+      pull-requests: read # reads the pull request's current title, labels and milestone
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # rustup is on every runner. With no name, it installs the toolchain
+      # that rust-toolchain.toml names, with its components.
+      - name: Install Rust
+        run: rustup toolchain install
+      - run: cargo xtask pr-hygiene
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}

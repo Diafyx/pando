@@ -5,12 +5,15 @@
 //! drift apart.
 
 use std::env;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Output, Stdio};
 
 mod filters;
+mod hygiene;
 mod select;
+mod size;
 
 /// One command: its name, a short description, and the function that runs it.
 struct Task {
@@ -22,7 +25,7 @@ struct Task {
 const TASKS: &[Task] = &[
     Task {
         name: "check",
-        about: "Run every check below except msrv and ci-select",
+        about: "Run every check below up to python",
         run: check,
     },
     Task {
@@ -81,9 +84,19 @@ const TASKS: &[Task] = &[
         run: msrv,
     },
     Task {
+        name: "pr-size",
+        about: "Print the size label for the changes since origin/main",
+        run: size::run,
+    },
+    Task {
         name: "ci-select",
         about: "Pick the CI jobs for the changed paths (CI only)",
         run: select::run,
+    },
+    Task {
+        name: "pr-hygiene",
+        about: "Check a pull request against the pull request rules (CI only)",
+        run: hygiene::run,
     },
 ];
 
@@ -119,7 +132,7 @@ fn help() {
     println!();
     println!("Commands:");
     for task in TASKS {
-        println!("  {:<9}  {}", task.name, task.about);
+        println!("  {:<10}  {}", task.name, task.about);
     }
 }
 
@@ -334,6 +347,57 @@ fn run(root: &Path, program: &str, args: &[&str], envs: &[(&str, &str)]) -> Resu
     } else {
         Err(format!("`{line}` failed ({status})"))
     }
+}
+
+/// Runs a program and captures its output, whether it succeeds or not.
+pub(crate) fn output(
+    root: &Path,
+    program: &str,
+    args: &[&str],
+    stdin: Option<&str>,
+) -> Result<Output, String> {
+    let mut child = Command::new(program)
+        .args(args)
+        .current_dir(root)
+        .stdin(if stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("could not start `{program}`: {e}"))?;
+    // Write stdin from another thread, so a child that fills its output pipe
+    // before reading all its input cannot block both sides.
+    let pipe = child.stdin.take();
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(move || match (stdin, pipe) {
+            (Some(text), Some(mut pipe)) => pipe.write_all(text.as_bytes()),
+            _ => Ok(()),
+        });
+        let output = child
+            .wait_with_output()
+            .map_err(|e| format!("could not run `{program}`: {e}"))?;
+        writer
+            .join()
+            .expect("the stdin writer does not panic")
+            .map_err(|e| format!("could not write to `{program}`: {e}"))?;
+        Ok(output)
+    })
+}
+
+/// Appends text to the file that an environment variable names, such as
+/// `GITHUB_OUTPUT`. Does nothing when the variable is not set.
+pub(crate) fn append_env_file(name: &str, text: &str) -> Result<(), String> {
+    let Some(path) = env::var_os(name) else {
+        return Ok(());
+    };
+    OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .and_then(|mut file| file.write_all(text.as_bytes()))
+        .map_err(|e| format!("could not write {name}: {e}"))
 }
 
 /// Returns `Ok(true)` when an optional tool is missing on a developer machine,
