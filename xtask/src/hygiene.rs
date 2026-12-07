@@ -314,9 +314,10 @@ fn check_template(pr: &PullRequest) -> Vec<String> {
 }
 
 /// The issue numbers after a linking word (`Closes #12`, `fixes: #3`),
-/// outside HTML comments, sorted and without repeats.
+/// sorted and without repeats. Like GitHub, it skips HTML comments, code
+/// blocks and inline code.
 fn linked_issues(body: &str) -> Vec<u64> {
-    let text = strip_comments(body).to_ascii_lowercase();
+    let text = strip_code(&strip_comments(body)).to_ascii_lowercase();
     let bytes = text.as_bytes();
     let mut numbers = Vec::new();
     for start in 0..bytes.len() {
@@ -373,6 +374,64 @@ pub fn strip_comments(text: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// Removes fenced code blocks (between ```` ``` ```` or `~~~` lines) and
+/// inline code spans. A backtick without a partner on its line stays text.
+fn strip_code(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut fence: Option<&str> = None;
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        let marker = ["```", "~~~"]
+            .into_iter()
+            .find(|marker| trimmed.starts_with(marker));
+        match (fence, marker) {
+            (None, Some(marker)) => fence = Some(marker),
+            (Some(open), Some(marker)) if open == marker => fence = None,
+            (Some(_), _) => {}
+            (None, None) => {
+                out.push_str(&strip_code_spans(line));
+                out.push('\n');
+            }
+        }
+    }
+    out
+}
+
+/// Removes code spans from one line: a run of backticks up to the next run
+/// of the same length, as in Markdown. A run without a partner stays text.
+fn strip_code_spans(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(start) = rest.find('`') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start..];
+        let ticks = after.len() - after.trim_start_matches('`').len();
+        let body = &after[ticks..];
+        if let Some(end) = find_run(body, ticks) {
+            rest = &body[end + ticks..];
+        } else {
+            out.push_str(&after[..ticks]);
+            rest = body;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The byte offset of the first run of exactly `ticks` backticks.
+fn find_run(text: &str, ticks: usize) -> Option<usize> {
+    let mut at = 0;
+    while let Some(offset) = text[at..].find('`') {
+        let start = at + offset;
+        let run = text[start..].len() - text[start..].trim_start_matches('`').len();
+        if run == ticks {
+            return Some(start);
+        }
+        at = start + run;
+    }
+    None
 }
 
 /// Formats the result for the job summary.
@@ -690,9 +749,21 @@ mod tests {
             "closes #06",
             "closes #6a",
             "<!-- Closes #6 -->",
+            "Tests cover `fixes: #3` too",
+            "```\nCloses #6\n```",
+            "~~~text\ncloses #6\n~~~",
         ] {
             assert_eq!(linked_issues(text), Vec::<u64>::new(), "{text}");
         }
+    }
+
+    #[test]
+    fn strips_code() {
+        assert_eq!(strip_code("a `b` c ``d`` e"), "a  c  e\n");
+        assert_eq!(strip_code("one ` alone"), "one ` alone\n");
+        assert_eq!(strip_code("``a ` b`` c"), " c\n");
+        assert_eq!(strip_code("x\n```rust\ny\n```\nz"), "x\nz\n");
+        assert_eq!(linked_issues("`code` Closes #6"), [6]);
     }
 
     #[test]
