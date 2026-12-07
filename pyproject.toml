@@ -37,11 +37,22 @@ Repository = "https://github.com/Diafyx/pando"
 Issues = "https://github.com/Diafyx/pando/issues"
 
 [dependency-groups]
+# The developer tools, pinned here and in uv.lock. `cargo xtask` runs them
+# through uv, the same way on every machine and in CI.
+#
+# Build, lint and test the Python package, in the project environment.
 dev = [
     "maturin==1.16.0",
     "mypy==2.4.1",
     "pytest==9.2.0",
     "ruff==0.17.6",
+]
+# Spelling and workflow checks. zizmor needs Python 3.11 or newer, so xtask
+# runs this group in a separate environment, never in the project one.
+lint = [
+    "actionlint-py==1.7.12.25",
+    "typos==1.53.0",
+    "zizmor==1.33.1; python_version >= '3.11'",
 ]
 
 [tool.maturin]

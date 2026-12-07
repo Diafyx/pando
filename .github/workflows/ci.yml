@@ -1,0 +1,204 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # cargo-deny is not on PyPI, and the repository allows only a few actions,
+  # so the lint job builds it from crates.io with its locked dependencies,
+  # then caches it. Dependabot cannot see it: update it here by hand.
+  CARGO_DENY_VERSION: 0.22.3
+  # Incremental builds only help when the same files change again.
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+
+# Every job runs `cargo xtask` commands, the same ones a developer runs
+# locally. GitHub sets CI=true, so xtask fails if a tool is missing instead of
+# skipping the step.
+jobs:
+  # Decides which jobs run. A pull request selects jobs by its changed paths
+  # (.github/filters.yml, mapped to jobs in xtask/src/select.rs). Every other
+  # event, and a pull request labelled ci:full, runs everything.
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read # paths-filter lists the changed files; the labels step reads labels
+    outputs:
+      rust: ${{ steps.select.outputs.rust }}
+      python: ${{ steps.select.outputs.python }}
+      allowed-skips: ${{ steps.select.outputs.allowed-skips }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: filter
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          filters: .github/filters.yml
+      # Read the labels now rather than from the event payload, so adding
+      # ci:full and re-running the workflow takes effect.
+      - id: labels
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: echo "labels=$(gh api "repos/$REPO/issues/$PR/labels" --jq '[.[].name]')" >> "$GITHUB_OUTPUT"
+      # rustup is on every runner. With no name, it installs the toolchain
+      # that rust-toolchain.toml names, with its components.
+      - name: Install Rust
+        run: rustup toolchain install
+      - id: select
+        env:
+          CHANGED_GROUPS: ${{ steps.filter.outputs.changes || '[]' }}
+          PR_LABELS: ${{ steps.labels.outputs.labels || '[]' }}
+        run: cargo xtask ci-select
+
+  # Always runs: formatting, clippy, docs, license files, the filter guard,
+  # dependency policy, spelling and the workflow audits.
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install Rust
+        run: rustup toolchain install
+      - id: cargo-deny
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-deny
+          key: cargo-deny-${{ runner.os }}-${{ env.CARGO_DENY_VERSION }}
+      - name: Install cargo-deny
+        if: steps.cargo-deny.outputs.cache-hit != 'true'
+        run: cargo install --locked "cargo-deny@$CARGO_DENY_VERSION"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: cargo-${{ runner.os }}-lint-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-lint-
+      - run: cargo xtask filters
+      - run: cargo xtask fmt
+      - run: cargo xtask lint
+      - run: cargo xtask doc
+      - run: cargo xtask files
+      - run: cargo xtask deny
+      - run: cargo xtask typos
+      # With GH_TOKEN set, zizmor also runs its online audits.
+      - run: cargo xtask workflows
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  # The workspace tests on Linux, macOS and Windows, with the toolchain that
+  # rust-toolchain.toml names (stable) and with the minimum supported version
+  # (rust-version in Cargo.toml).
+  rust:
+    name: rust (${{ matrix.os }}, ${{ matrix.toolchain }})
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        toolchain: [stable, msrv]
+    env:
+      TASK: ${{ matrix.toolchain == 'msrv' && 'msrv' || 'test' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install
+      - name: Install the minimum supported Rust
+        if: matrix.toolchain == 'msrv'
+        run: rustup toolchain install "$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)" --profile minimal
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: cargo-${{ runner.os }}-rust-${{ matrix.toolchain }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-rust-${{ matrix.toolchain }}-
+      - run: cargo xtask "$TASK"
+
+  # The Python package on Linux, macOS and Windows, with the oldest and the
+  # newest supported Python. uv downloads the Python that UV_PYTHON names.
+  python:
+    name: python (${{ matrix.os }}, ${{ matrix.python }})
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.10", "3.15"]
+    env:
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install Rust
+        run: rustup toolchain install
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: cargo-${{ runner.os }}-python-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-python-
+      - run: cargo xtask python
+
+  # The single required check. It passes only if every job succeeded or was
+  # skipped because `changes` did not select it.
+  ci-gate:
+    name: ci-gate
+    if: always()
+    needs: [changes, lint, rust, python]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
+        with:
+          jobs: ${{ toJSON(needs) }}
+          allowed-skips: ${{ needs.changes.outputs.allowed-skips }}

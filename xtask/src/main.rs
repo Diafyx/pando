@@ -9,6 +9,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
+mod filters;
+mod select;
+
 /// One command: its name, a short description, and the function that runs it.
 struct Task {
     name: &'static str,
@@ -19,7 +22,7 @@ struct Task {
 const TASKS: &[Task] = &[
     Task {
         name: "check",
-        about: "Run fmt, lint, test, doc, files, deny, typos and python",
+        about: "Run every check below except msrv and ci-select",
         run: check,
     },
     Task {
@@ -48,6 +51,11 @@ const TASKS: &[Task] = &[
         run: files,
     },
     Task {
+        name: "filters",
+        about: "Check that every tracked file matches a group in .github/filters.yml",
+        run: filters::check,
+    },
+    Task {
         name: "deny",
         about: "Check advisories, licenses and sources (cargo-deny)",
         run: deny,
@@ -58,14 +66,24 @@ const TASKS: &[Task] = &[
         run: typos,
     },
     Task {
+        name: "workflows",
+        about: "Check the GitHub workflows (actionlint and zizmor)",
+        run: workflows,
+    },
+    Task {
         name: "python",
         about: "Build the Python package and run ruff, mypy and pytest (uv)",
         run: python,
     },
     Task {
         name: "msrv",
-        about: "Check the workspace with the minimum supported Rust version",
+        about: "Run the tests with the minimum supported Rust version",
         run: msrv,
+    },
+    Task {
+        name: "ci-select",
+        about: "Pick the CI jobs for the changed paths (CI only)",
+        run: select::run,
     },
 ];
 
@@ -101,7 +119,7 @@ fn help() {
     println!();
     println!("Commands:");
     for task in TASKS {
-        println!("  {:<6}  {}", task.name, task.about);
+        println!("  {:<9}  {}", task.name, task.about);
     }
 }
 
@@ -114,7 +132,16 @@ fn workspace_root() -> PathBuf {
 
 fn check(root: &Path) -> Result<(), String> {
     for name in [
-        "fmt", "lint", "test", "doc", "files", "deny", "typos", "python",
+        "fmt",
+        "lint",
+        "test",
+        "doc",
+        "files",
+        "filters",
+        "deny",
+        "typos",
+        "workflows",
+        "python",
     ] {
         println!();
         println!("== {name}");
@@ -205,21 +232,48 @@ fn deny(root: &Path) -> Result<(), String> {
 }
 
 fn typos(root: &Path) -> Result<(), String> {
-    if tool_missing("typos", &["--version"], "cargo install typos-cli --locked")? {
+    uv_tool(root, &["typos"])
+}
+
+/// zizmor runs its online audits too when `GH_TOKEN` is set, as in CI.
+fn workflows(root: &Path) -> Result<(), String> {
+    uv_tool(root, &["actionlint"])?;
+    uv_tool(root, &["zizmor", ".github"])
+}
+
+/// Runs a tool from the uv `lint` group, at the version in `uv.lock`. The
+/// tools run in a temporary environment with Python 3.11 or newer, whatever
+/// `UV_PYTHON` says, and the Python package is not built.
+fn uv_tool(root: &Path, tool: &[&str]) -> Result<(), String> {
+    if uv_missing()? {
         return Ok(());
     }
-    run(root, "typos", &[], &[])
+    let mut args = vec![
+        "run",
+        "--locked",
+        "--isolated",
+        "--only-group",
+        "lint",
+        "--python",
+        ">=3.11",
+    ];
+    args.extend_from_slice(tool);
+    run(root, "uv", &args, &[])
+}
+
+fn uv_missing() -> Result<bool, String> {
+    tool_missing(
+        "uv",
+        &["--version"],
+        "see https://docs.astral.sh/uv/getting-started/installation/",
+    )
 }
 
 /// Builds the extension into the uv environment and runs the Python gates.
 /// `UV_PYTHON` picks the Python version (for example `3.10`), and
 /// `UV_PROJECT_ENVIRONMENT` the environment folder (default `.venv`).
 fn python(root: &Path) -> Result<(), String> {
-    if tool_missing(
-        "uv",
-        &["--version"],
-        "see https://docs.astral.sh/uv/getting-started/installation/",
-    )? {
+    if uv_missing()? {
         return Ok(());
     }
     run(root, "uv", &["sync", "--locked"], &[])?;
@@ -237,6 +291,8 @@ fn python(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Runs `cargo xtask test` with the toolchain named by `rust-version`, which
+/// must be installed (`rustup toolchain install <version> --profile minimal`).
 fn msrv(root: &Path) -> Result<(), String> {
     let manifest = read_text(&root.join("Cargo.toml"))?;
     let version = manifest
@@ -247,16 +303,7 @@ fn msrv(root: &Path) -> Result<(), String> {
     run(
         root,
         "rustup",
-        &[
-            "run",
-            &version,
-            "cargo",
-            "check",
-            "--workspace",
-            "--all-targets",
-            "--all-features",
-            "--locked",
-        ],
+        &["run", &version, "cargo", "xtask", "test"],
         &[],
     )
 }
@@ -313,6 +360,6 @@ fn read(path: &Path) -> Result<Vec<u8>, String> {
     fs::read(path).map_err(|e| format!("could not read {}: {e}", path.display()))
 }
 
-fn read_text(path: &Path) -> Result<String, String> {
+pub(crate) fn read_text(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("could not read {}: {e}", path.display()))
 }
