@@ -1,0 +1,28 @@
+[package]
+name = "pando-python"
+description = "Python bindings for pando, built by maturin into the pando-db package"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+# Published to PyPI as part of pando-db, never to crates.io.
+publish = false
+
+[lib]
+# The extension module `pando._pando`.
+name = "_pando"
+crate-type = ["cdylib"]
+# A Python extension cannot link into a plain test binary. Its tests are the
+# Python tests in python/tests, run against the built wheel.
+test = false
+doctest = false
+
+[dependencies]
+# abi3-py310: one wheel per platform works on CPython 3.10 and newer.
+# The extension-module feature is turned on by maturin only (pyproject.toml).
+pyo3 = { version = "0.30.1", default-features = false, features = ["macros", "abi3-py310"] }
+
+[lints]
+workspace = true

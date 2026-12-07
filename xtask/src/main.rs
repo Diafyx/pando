@@ -19,7 +19,7 @@ struct Task {
 const TASKS: &[Task] = &[
     Task {
         name: "check",
-        about: "Run fmt, lint, test, doc, files, deny and typos",
+        about: "Run fmt, lint, test, doc, files, deny, typos and python",
         run: check,
     },
     Task {
@@ -56,6 +56,11 @@ const TASKS: &[Task] = &[
         name: "typos",
         about: "Check spelling (typos)",
         run: typos,
+    },
+    Task {
+        name: "python",
+        about: "Build the Python package and run ruff, mypy and pytest (uv)",
+        run: python,
     },
     Task {
         name: "msrv",
@@ -108,7 +113,9 @@ fn workspace_root() -> PathBuf {
 }
 
 fn check(root: &Path) -> Result<(), String> {
-    for name in ["fmt", "lint", "test", "doc", "files", "deny", "typos"] {
+    for name in [
+        "fmt", "lint", "test", "doc", "files", "deny", "typos", "python",
+    ] {
         println!();
         println!("== {name}");
         let task = TASKS
@@ -202,6 +209,32 @@ fn typos(root: &Path) -> Result<(), String> {
         return Ok(());
     }
     run(root, "typos", &[], &[])
+}
+
+/// Builds the extension into the uv environment and runs the Python gates.
+/// `UV_PYTHON` picks the Python version (for example `3.10`), and
+/// `UV_PROJECT_ENVIRONMENT` the environment folder (default `.venv`).
+fn python(root: &Path) -> Result<(), String> {
+    if tool_missing(
+        "uv",
+        &["--version"],
+        "see https://docs.astral.sh/uv/getting-started/installation/",
+    )? {
+        return Ok(());
+    }
+    run(root, "uv", &["sync", "--locked"], &[])?;
+    for step in [
+        &["python", "--version"][..],
+        &["ruff", "format", "--check"],
+        &["ruff", "check"],
+        &["mypy"],
+        &["pytest"],
+    ] {
+        let mut args = vec!["run", "--locked", "--no-sync"];
+        args.extend_from_slice(step);
+        run(root, "uv", &args, &[])?;
+    }
+    Ok(())
 }
 
 fn msrv(root: &Path) -> Result<(), String> {
