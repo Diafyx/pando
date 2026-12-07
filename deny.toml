@@ -1,0 +1,42 @@
+# Configuration for cargo-deny, which checks the dependency graph for
+# security advisories, licenses, banned crates and crate sources.
+# Documentation: https://embarkstudios.github.io/cargo-deny/
+
+[advisories]
+# Advisories come from the RustSec advisory database. Vulnerability, unsound
+# and notice advisories always fail the check.
+yanked = "deny"
+unmaintained = "all"
+unsound = "all"
+ignore = []
+
+[licenses]
+# Licenses that are compatible with Apache-2.0. Any other license fails the
+# check until it is reviewed and added here.
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.93
+unused-allowed-license = "allow"
+exceptions = []
+
+[bans]
+multiple-versions = "warn"
+# Version wildcards are not allowed, except for path dependencies between
+# workspace crates.
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+# Crates may come only from crates.io.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

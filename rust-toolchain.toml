@@ -1,0 +1,6 @@
+# The toolchain for every cargo command in this repository. CI also builds and
+# tests with the minimum supported version, rust-version in Cargo.toml.
+[toolchain]
+channel = "stable"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

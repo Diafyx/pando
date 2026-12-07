@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["crates/pando-db", "xtask"]
+
+# Shared by every crate. `version` is the only version source: the crate and
+# the Python package always release together with it.
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+# The minimum supported Rust version: a stable release about six months old,
+# raised only in a minor release. CI builds and tests with it.
+rust-version = "1.96"
+license = "Apache-2.0"
+authors = ["The pando authors"]
+repository = "https://github.com/Diafyx/pando"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+# The pedantic group as warnings, which `cargo xtask lint` turns into errors.
+pedantic = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "deny"

@@ -17,4 +17,9 @@ Thumbs.db
 # Logs
 *.log
 
-# Add language-specific ignores below (see https://github.com/github/gitignore)
+# Local scratch files
+.tmp/
+
+# Rust build output
+/target/
+**/*.rs.bk
