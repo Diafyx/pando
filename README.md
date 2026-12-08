@@ -8,6 +8,10 @@ The goal: fork a SQLite database in microseconds, whatever its size, and use eac
 
 Pre-alpha. There is no usable code or release yet. Work is tracked in the [milestones](https://github.com/Diafyx/pando/milestones).
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). To report a security issue, see [SECURITY.md](SECURITY.md).
+
 ## License
 
 pando is licensed under the [Apache License, Version 2.0](LICENSE).
