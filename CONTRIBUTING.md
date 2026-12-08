@@ -21,9 +21,11 @@ You need:
 Optional:
 
 - [cargo-deny](https://github.com/EmbarkStudios/cargo-deny): `cargo install cargo-deny --locked`.
+- [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov), for `cargo xtask coverage`: `cargo install cargo-llvm-cov --locked`, then `rustup component add llvm-tools`.
+- [cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks), for `cargo xtask semver`: `cargo install cargo-semver-checks --locked`.
 - The minimum supported Rust version, to run `cargo xtask msrv`: `rustup toolchain install 1.96 --profile minimal`.
 
-If cargo-deny or uv is missing, `cargo xtask` skips its steps and says so. CI always runs them.
+If one of these tools or uv is missing, `cargo xtask` skips its steps and says so. CI always runs them.
 
 ## Building and testing
 
@@ -42,6 +44,8 @@ If cargo-deny or uv is missing, `cargo xtask` skips its steps and says so. CI al
 | `cargo xtask typos` | Spelling. |
 | `cargo xtask workflows` | GitHub workflows (actionlint and zizmor). |
 | `cargo xtask python` | Builds the Python package, then runs ruff, mypy and pytest. |
+| `cargo xtask coverage` | Rust and Python tests with coverage, then the coverage gates below. |
+| `cargo xtask semver` | The public Rust API against the latest release (after the first release). |
 | `cargo xtask msrv` | Tests with the minimum supported Rust version. |
 | `cargo xtask pr-size` | The size label your branch will get. |
 
@@ -59,6 +63,11 @@ All commands use `--locked`. If you change a dependency, commit the updated `Car
 
 - Every change in behaviour comes with tests.
 - A bug fix includes a test that fails without the fix.
+- Coverage gates, for the Rust code in `crates/`:
+  - Total line coverage is at least **95%**.
+  - **Every changed line** that can run is covered by a test.
+
+  The Python tests count too: `cargo xtask coverage` builds the Python extension with coverage turned on and runs pytest against it. It lists any changed lines no test runs, and writes the full report to `target/coverage/lcov.info`. xtask is tooling and is not measured.
 - Tests must be deterministic. A test that fails at random gets the `flaky` label and is fixed or removed, not ignored.
 
 ## Issues
@@ -153,8 +162,8 @@ Every pull request must pass one check: `ci-gate`. It passes when every job that
 
 To save time, CI picks jobs from the files you changed (see `.github/filters.yml`):
 
-- A change to Rust code runs the Rust and the Python jobs.
-- A change to Python code runs the Python jobs.
+- A change to Rust code runs the Rust, Python, coverage and semver jobs.
+- A change to Python code runs the Python and coverage jobs.
 - A change to the workflows or the build files runs everything.
 - The `lint` job always runs.
 
@@ -192,5 +201,7 @@ Large pieces of work have an umbrella issue (label `umbrella`) with sub-issues.
 The version lives in `Cargo.toml` (`[workspace.package]`). The Python package takes the same version.
 
 pando follows [Semantic Versioning](https://semver.org). Before 1.0.0, a breaking change raises the minor version (0.1.0 to 0.2.0).
+
+Once a version is on crates.io, the `semver` job fails a pull request that changes the public Rust API in a way the next version number does not allow. Until the first release it is skipped.
 
 Release automation is not set up yet. It will build the changelog and the release from the commit titles on `main`, which is one more reason the title rules matter.

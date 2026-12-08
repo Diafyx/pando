@@ -10,6 +10,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Output, Stdio};
 
+mod coverage;
 mod filters;
 mod hygiene;
 mod select;
@@ -77,6 +78,16 @@ const TASKS: &[Task] = &[
         name: "python",
         about: "Build the Python package and run ruff, mypy and pytest (uv)",
         run: python,
+    },
+    Task {
+        name: "coverage",
+        about: "Measure test coverage and check the coverage gates (cargo-llvm-cov)",
+        run: coverage::run,
+    },
+    Task {
+        name: "semver",
+        about: "Check the public API against the last release (cargo-semver-checks)",
+        run: semver,
     },
     Task {
         name: "msrv",
@@ -274,7 +285,7 @@ fn uv_tool(root: &Path, tool: &[&str]) -> Result<(), String> {
     run(root, "uv", &args, &[])
 }
 
-fn uv_missing() -> Result<bool, String> {
+pub(crate) fn uv_missing() -> Result<bool, String> {
     tool_missing(
         "uv",
         &["--version"],
@@ -307,12 +318,7 @@ fn python(root: &Path) -> Result<(), String> {
 /// Runs `cargo xtask test` with the toolchain named by `rust-version`, which
 /// must be installed (`rustup toolchain install <version> --profile minimal`).
 fn msrv(root: &Path) -> Result<(), String> {
-    let manifest = read_text(&root.join("Cargo.toml"))?;
-    let version = manifest
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("rust-version = "))
-        .map(|value| value.trim_matches('"').to_owned())
-        .ok_or("rust-version is missing from the root Cargo.toml")?;
+    let version = workspace_value(root, "rust-version")?;
     run(
         root,
         "rustup",
@@ -321,13 +327,62 @@ fn msrv(root: &Path) -> Result<(), String> {
     )
 }
 
+/// The version before the first release. The first release raises it, so
+/// from then on there is a published version to compare with.
+const UNRELEASED: &str = "0.0.0";
+
+/// Compares the public API of each published crate with its latest version
+/// on crates.io, and fails if a change needs a bigger version bump.
+fn semver(root: &Path) -> Result<(), String> {
+    let version = workspace_value(root, "version")?;
+    if version == UNRELEASED {
+        println!("Skipped: version {UNRELEASED} means nothing is released yet to compare with.");
+        return Ok(());
+    }
+    if tool_missing(
+        "cargo",
+        &["semver-checks", "--version"],
+        "cargo install cargo-semver-checks --locked",
+    )? {
+        return Ok(());
+    }
+    for krate in PUBLISHED_CRATES {
+        cargo(
+            root,
+            &[
+                "semver-checks",
+                "--manifest-path",
+                &format!("{krate}/Cargo.toml"),
+            ],
+            &[],
+        )?;
+    }
+    Ok(())
+}
+
+/// Reads `key = "value"` from the root `Cargo.toml`, such as `rust-version`.
+fn workspace_value(root: &Path, key: &str) -> Result<String, String> {
+    let manifest = read_text(&root.join("Cargo.toml"))?;
+    let prefix = format!("{key} = ");
+    manifest
+        .lines()
+        .find_map(|line| line.trim().strip_prefix(prefix.as_str()))
+        .map(|value| value.trim_matches('"').to_owned())
+        .ok_or_else(|| format!("{key} is missing from the root Cargo.toml"))
+}
+
 /// Runs the cargo that started this program, so every step uses the same toolchain.
-fn cargo(root: &Path, args: &[&str], envs: &[(&str, &str)]) -> Result<(), String> {
+pub(crate) fn cargo(root: &Path, args: &[&str], envs: &[(&str, &str)]) -> Result<(), String> {
     let program = env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
     run(root, &program, args, envs)
 }
 
-fn run(root: &Path, program: &str, args: &[&str], envs: &[(&str, &str)]) -> Result<(), String> {
+pub(crate) fn run(
+    root: &Path,
+    program: &str,
+    args: &[&str],
+    envs: &[(&str, &str)],
+) -> Result<(), String> {
     let shown = Path::new(program)
         .file_stem()
         .map_or(program.into(), |stem| stem.to_string_lossy());
@@ -347,6 +402,28 @@ fn run(root: &Path, program: &str, args: &[&str], envs: &[(&str, &str)]) -> Resu
     } else {
         Err(format!("`{line}` failed ({status})"))
     }
+}
+
+/// Runs a program with extra environment variables and returns what it
+/// printed to standard output. Fails if the program fails.
+pub(crate) fn stdout(
+    root: &Path,
+    program: &str,
+    args: &[&str],
+    envs: &[(&str, &str)],
+) -> Result<String, String> {
+    let line = format!("{program} {}", args.join(" "));
+    let output = Command::new(program)
+        .args(args)
+        .envs(envs.iter().copied())
+        .current_dir(root)
+        .stderr(Stdio::inherit())
+        .output()
+        .map_err(|e| format!("could not start `{program}`: {e}"))?;
+    if !output.status.success() {
+        return Err(format!("`{line}` failed ({})", output.status));
+    }
+    String::from_utf8(output.stdout).map_err(|_| format!("`{line}` printed non-UTF-8"))
 }
 
 /// Runs a program and captures its output, whether it succeeds or not.
@@ -402,7 +479,11 @@ pub(crate) fn append_env_file(name: &str, text: &str) -> Result<(), String> {
 
 /// Returns `Ok(true)` when an optional tool is missing on a developer machine,
 /// so the step is skipped. In CI (the `CI` variable is set) a missing tool is an error.
-fn tool_missing(program: &str, version_args: &[&str], install: &str) -> Result<bool, String> {
+pub(crate) fn tool_missing(
+    program: &str,
+    version_args: &[&str],
+    install: &str,
+) -> Result<bool, String> {
     let found = Command::new(program)
         .args(version_args)
         .output()

@@ -26,6 +26,9 @@ env:
   # so the lint job builds it from crates.io with its locked dependencies,
   # then caches it. Dependabot cannot see it: update it here by hand.
   CARGO_DENY_VERSION: 0.22.3
+  # Built the same way, for the coverage and semver jobs.
+  CARGO_LLVM_COV_VERSION: 0.9.2
+  CARGO_SEMVER_CHECKS_VERSION: 0.51.0
   # Incremental builds only help when the same files change again.
   CARGO_INCREMENTAL: 0
   CARGO_TERM_COLOR: always
@@ -47,6 +50,8 @@ jobs:
     outputs:
       rust: ${{ steps.select.outputs.rust }}
       python: ${{ steps.select.outputs.python }}
+      coverage: ${{ steps.select.outputs.coverage }}
+      semver: ${{ steps.select.outputs.semver }}
       pr-size: ${{ steps.select.outputs.pr-size }}
       allowed-skips: ${{ steps.select.outputs.allowed-skips }}
     steps:
@@ -199,6 +204,77 @@ jobs:
           restore-keys: cargo-${{ runner.os }}-python-
       - run: cargo xtask python
 
+  # Line coverage of crates/, from the Rust tests and the Python tests
+  # together: at least 95% in total, and every changed line covered.
+  # Linux only; coverage does not depend on the OS.
+  coverage:
+    name: coverage
+    needs: changes
+    if: needs.changes.outputs.coverage == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      UV_PYTHON: "3.10"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      # Only this job needs llvm-tools, so it is not in rust-toolchain.toml.
+      - name: Install Rust
+        run: |
+          rustup toolchain install
+          rustup component add llvm-tools
+      - id: cargo-llvm-cov
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-llvm-cov
+          key: cargo-llvm-cov-${{ runner.os }}-${{ env.CARGO_LLVM_COV_VERSION }}
+      - name: Install cargo-llvm-cov
+        if: steps.cargo-llvm-cov.outputs.cache-hit != 'true'
+        run: cargo install --locked "cargo-llvm-cov@$CARGO_LLVM_COV_VERSION"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: cargo-${{ runner.os }}-coverage-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-coverage-
+      # On a push there is nothing to compare with, so only the floor applies.
+      - run: cargo xtask coverage
+        env:
+          COMPARE: origin/${{ github.base_ref || 'main' }}
+
+  # The public Rust API against the latest release on crates.io. Skipped by
+  # xtask until the first release.
+  semver:
+    name: semver
+    needs: changes
+    if: needs.changes.outputs.semver == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install
+      - id: cargo-semver-checks
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-semver-checks
+          key: cargo-semver-checks-${{ runner.os }}-${{ env.CARGO_SEMVER_CHECKS_VERSION }}
+      - name: Install cargo-semver-checks
+        if: steps.cargo-semver-checks.outputs.cache-hit != 'true'
+        run: cargo install --locked "cargo-semver-checks@$CARGO_SEMVER_CHECKS_VERSION"
+      - run: cargo xtask semver
+
   # Sets exactly one size/* label from the changed lines (files marked
   # linguist-generated, such as the lock files, do not count), and fails a
   # size/XXL pull request whose "Why is this PR large?" section is empty.
@@ -250,7 +326,7 @@ jobs:
   ci-gate:
     name: ci-gate
     if: always()
-    needs: [changes, lint, rust, python, pr-size]
+    needs: [changes, lint, rust, python, coverage, semver, pr-size]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

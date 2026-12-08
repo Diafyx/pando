@@ -22,8 +22,14 @@ const SHARED: &[&str] = &["ci", "build"];
 
 /// The groups that select each job, besides the shared ones. The `lint` job
 /// always runs, so it is not listed. Python builds the Rust crates, so a Rust
-/// change runs the Python job too.
-const JOBS: &[(&str, &[&str])] = &[("rust", &["rust"]), ("python", &["rust", "python"])];
+/// change runs the Python job too. Coverage counts the Python tests, so a
+/// Python change runs it too.
+const JOBS: &[(&str, &[&str])] = &[
+    ("rust", &["rust"]),
+    ("python", &["rust", "python"]),
+    ("coverage", &["rust", "python"]),
+    ("semver", &["rust"]),
+];
 
 /// Jobs that run on every pull request and on no other event.
 const PR_ONLY: &[&str] = &["pr-size"];
@@ -137,9 +143,18 @@ mod tests {
     #[test]
     fn pull_requests_run_the_jobs_of_their_groups() {
         let pr = |groups| jobs("pull_request", groups, &[]);
-        let both = [("rust", true), ("python", true), ("pr-size", true)];
-        let python = [("rust", false), ("python", true), ("pr-size", true)];
-        let neither = [("rust", false), ("python", false), ("pr-size", true)];
+        let job = |rust, python, semver| {
+            [
+                ("rust", rust),
+                ("python", python),
+                ("coverage", python),
+                ("semver", semver),
+                ("pr-size", true),
+            ]
+        };
+        let both = job(true, true, true);
+        let python = job(false, true, false);
+        let neither = job(false, false, false);
         assert_eq!(pr(&["rust"]), both);
         assert_eq!(pr(&["python"]), python);
         assert_eq!(pr(&["docs", "repo"]), neither);
@@ -148,12 +163,24 @@ mod tests {
 
     #[test]
     fn shared_groups_full_label_and_other_events_run_everything() {
-        let all = [("rust", true), ("python", true), ("pr-size", true)];
+        let all = [
+            ("rust", true),
+            ("python", true),
+            ("coverage", true),
+            ("semver", true),
+            ("pr-size", true),
+        ];
         assert_eq!(jobs("pull_request", &["ci"], &[]), all);
         assert_eq!(jobs("pull_request", &["build", "docs"], &[]), all);
         assert_eq!(jobs("pull_request", &["docs"], &["size/S", "ci:full"]), all);
         // pr-size needs a pull request, so other events skip it.
-        let no_pr = [("rust", true), ("python", true), ("pr-size", false)];
+        let no_pr = [
+            ("rust", true),
+            ("python", true),
+            ("coverage", true),
+            ("semver", true),
+            ("pr-size", false),
+        ];
         assert_eq!(jobs("push", &[], &[]), no_pr);
         assert_eq!(jobs("workflow_dispatch", &[], &[]), no_pr);
     }
