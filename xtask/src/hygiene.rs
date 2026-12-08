@@ -716,6 +716,24 @@ mod tests {
         );
     }
 
+    /// The real template has exactly the headings the check requires, so a
+    /// pull request that keeps the template passes.
+    #[test]
+    fn template_file_matches_headings() {
+        let template = include_str!("../../.github/PULL_REQUEST_TEMPLATE.md");
+        let found: Vec<&str> = template
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("### "))
+            .collect();
+        assert_eq!(found, HEADINGS);
+        let pr = PullRequest {
+            body: template.to_owned(),
+            ..good()
+        };
+        assert_eq!(check_template(&pr), Vec::<String>::new());
+    }
+
     #[test]
     fn bots_skip_branch_issue_and_template_rules_only() {
         let bot = PullRequest {
