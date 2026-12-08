@@ -7,8 +7,9 @@
 //!   of the groups in `.github/filters.yml` that the changed files match.
 //! - `PR_LABELS`: a JSON list of the pull request's labels.
 //!
-//! It writes `<job>=true|false` lines and `allowed-skips=<jobs>` to the file
-//! in `GITHUB_OUTPUT`, and to standard output.
+//! It writes `<job>=true|false` lines, `allowed-skips=<jobs>` and
+//! `bench-accept=true|false` to the file in `GITHUB_OUTPUT`, and to standard
+//! output.
 
 use std::env;
 use std::path::Path;
@@ -30,6 +31,7 @@ const JOBS: &[(&str, &[&str])] = &[
     ("coverage", &["rust", "python"]),
     ("semver", &["rust"]),
     ("sim", &["rust"]),
+    ("bench", &["rust"]),
 ];
 
 /// Jobs that run on every pull request and on no other event.
@@ -37,6 +39,10 @@ const PR_ONLY: &[&str] = &["pr-size"];
 
 /// A pull request with this label runs every job.
 const FULL_LABEL: &str = "ci:full";
+
+/// A pull request with this label passes the bench job even when a benchmark
+/// got slower than the limit. The job still runs and reports.
+const BENCH_ACCEPT_LABEL: &str = "bench:accept";
 
 /// Reads the inputs from the environment and writes the outputs.
 pub fn run(_root: &Path) -> Result<(), String> {
@@ -46,7 +52,7 @@ pub fn run(_root: &Path) -> Result<(), String> {
         .map_err(|e| format!("CHANGED_GROUPS: {e}"))?;
     let labels = parse_list(&env::var("PR_LABELS").unwrap_or_default())
         .map_err(|e| format!("PR_LABELS: {e}"))?;
-    let text = render(&select(&event, &groups, &labels)?);
+    let text = render(&select(&event, &groups, &labels)?) + &bench_accept(&labels);
     print!("{text}");
     crate::append_env_file("GITHUB_OUTPUT", &text)
 }
@@ -83,6 +89,13 @@ fn render(selected: &[(&str, bool)]) -> String {
         .map(|(job, runs)| format!("{job}={runs}\n"))
         .chain([format!("allowed-skips={}\n", skips.join(","))])
         .collect()
+}
+
+/// The `bench-accept` output: whether the pull request has the
+/// [`BENCH_ACCEPT_LABEL`] label.
+fn bench_accept(labels: &[String]) -> String {
+    let accept = labels.iter().any(|l| l == BENCH_ACCEPT_LABEL);
+    format!("bench-accept={accept}\n")
 }
 
 /// Parses a JSON list of strings, such as `["rust","docs"]`. An empty or
@@ -151,6 +164,7 @@ mod tests {
                 ("coverage", python),
                 ("semver", semver),
                 ("sim", semver),
+                ("bench", semver),
                 ("pr-size", true),
             ]
         };
@@ -171,6 +185,7 @@ mod tests {
             ("coverage", true),
             ("semver", true),
             ("sim", true),
+            ("bench", true),
             ("pr-size", true),
         ];
         assert_eq!(jobs("pull_request", &["ci"], &[]), all);
@@ -183,6 +198,7 @@ mod tests {
             ("coverage", true),
             ("semver", true),
             ("sim", true),
+            ("bench", true),
             ("pr-size", false),
         ];
         assert_eq!(jobs("push", &[], &[]), no_pr);
@@ -204,6 +220,16 @@ mod tests {
             render(&[("rust", true), ("python", true)]),
             "rust=true\npython=true\nallowed-skips=\n"
         );
+    }
+
+    #[test]
+    fn bench_accept_follows_its_label() {
+        assert_eq!(
+            bench_accept(&list(&["bench:accept"])),
+            "bench-accept=true\n"
+        );
+        assert_eq!(bench_accept(&list(&["ci:full"])), "bench-accept=false\n");
+        assert_eq!(bench_accept(&[]), "bench-accept=false\n");
     }
 
     #[test]

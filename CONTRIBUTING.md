@@ -46,6 +46,7 @@ If one of these tools or uv is missing, `cargo xtask` skips its steps and says s
 | `cargo xtask python` | Builds the Python package, then runs ruff, mypy and pytest. |
 | `cargo xtask coverage` | Rust and Python tests with coverage, then the coverage gates below. |
 | `cargo xtask sim` | The simulation tests: 1,000,000 seeds, then the self-test. `--seed N` replays one seed. |
+| `cargo xtask bench` | The benchmarks, compared with the merge base of `origin/main` (Linux only). |
 | `cargo xtask semver` | The public Rust API against the latest release (after the first release). |
 | `cargo xtask msrv` | Tests with the minimum supported Rust version. |
 | `cargo xtask pr-size` | The size label your branch will get. |
@@ -79,6 +80,14 @@ All disk access in pando goes through the traits in `pando::io`. The `pando-sim`
 - When a seed fails, the message shows the seed and the exact command to replay it, for example `cargo xtask sim --store careful --seed 1234`.
 - Code that writes to disk must follow the rules in the `pando::io` docs. The main one: a write is durable only after a later `sync` returns `Ok`.
 - If you change the simulation on purpose, the test `same_result_on_every_platform` fails with the new digest. Update the value in the same pull request.
+
+### Benchmarks
+
+The benchmarks in `crates/pando-bench` count CPU instructions with [Gungraun](https://github.com/gungraun/gungraun), which runs each one once under Valgrind. The same code gives the same count every time, so a small slowdown shows up even on a busy CI runner. Time spent inside the operating system, such as the disk flush in `sync`, is not counted.
+
+- `cargo xtask bench` builds the merge base of `origin/main` in `target/bench/base`, runs its benchmarks, then runs yours and fails if one of them runs more than **2%** more instructions. Set `COMPARE` to compare with another branch.
+- It needs Linux, Valgrind and `gungraun-runner` at the same version as `gungraun` in `crates/pando-bench/Cargo.toml`. CI runs it on every Rust change and puts the report in the job summary.
+- If a change makes code slower on purpose, explain why in the pull request. A maintainer then adds the `bench:accept` label and re-runs all jobs: the bench job still reports, but a slowdown no longer fails it.
 
 ## Issues
 
@@ -172,7 +181,7 @@ Every pull request must pass one check: `ci-gate`. It passes when every job that
 
 To save time, CI picks jobs from the files you changed (see `.github/filters.yml`):
 
-- A change to Rust code runs the Rust, Python, coverage, semver and sim jobs.
+- A change to Rust code runs the Rust, Python, coverage, semver, sim and bench jobs.
 - A change to Python code runs the Python and coverage jobs.
 - A change to the workflows or the build files runs everything.
 - The `lint` job always runs.
