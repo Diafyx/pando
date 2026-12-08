@@ -52,6 +52,7 @@ jobs:
       python: ${{ steps.select.outputs.python }}
       coverage: ${{ steps.select.outputs.coverage }}
       semver: ${{ steps.select.outputs.semver }}
+      sim: ${{ steps.select.outputs.sim }}
       pr-size: ${{ steps.select.outputs.pr-size }}
       allowed-skips: ${{ steps.select.outputs.allowed-skips }}
     steps:
@@ -275,6 +276,32 @@ jobs:
         run: cargo install --locked "cargo-semver-checks@$CARGO_SEMVER_CHECKS_VERSION"
       - run: cargo xtask semver
 
+  # The simulation tests: a fixed list of seeds (about a minute), then the
+  # self-test, which checks that the harness still catches a known bug. The
+  # rust job already checks on every OS that a seed gives the same result.
+  sim:
+    name: sim
+    needs: changes
+    if: needs.changes.outputs.sim == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: cargo-${{ runner.os }}-sim-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-sim-
+      - run: cargo xtask sim
+
   # Sets exactly one size/* label from the changed lines (files marked
   # linguist-generated, such as the lock files, do not count), and fails a
   # size/XXL pull request whose "Why is this PR large?" section is empty.
@@ -326,7 +353,7 @@ jobs:
   ci-gate:
     name: ci-gate
     if: always()
-    needs: [changes, lint, rust, python, coverage, semver, pr-size]
+    needs: [changes, lint, rust, python, coverage, semver, sim, pr-size]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

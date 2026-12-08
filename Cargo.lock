@@ -32,6 +32,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pando-sim"
+version = "0.0.0"
+dependencies = [
+ "pando-db",
+]
+
+[[package]]
 name = "portable-atomic"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,0 +1,17 @@
+[package]
+name = "pando-sim"
+description = "Deterministic simulation tests for pando: a simulated disk with fault injection"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+# Test tooling only, never published.
+publish = false
+
+[dependencies]
+pando-db = { path = "../pando-db" }
+
+[lints]
+workspace = true
