@@ -199,8 +199,34 @@ fn parse_lcov(text: &str, root: &Path) -> Result<BTreeMap<String, FileCoverage>,
 }
 
 /// The added or changed lines of each file since the merge base of `compare`,
-/// from `git diff --unified=0`.
+/// from `git diff --unified=0`. Every line of a file that git does not track
+/// yet counts as changed.
 fn changed_lines(root: &Path, compare: &str) -> Result<BTreeMap<String, Lines>, String> {
+    let mut changed = tracked_changes(root, compare)?;
+    let untracked = git(
+        root,
+        &[
+            "ls-files",
+            "-z",
+            "--others",
+            "--exclude-standard",
+            "--",
+            MEASURED,
+        ],
+    )?;
+    for path in untracked.split('\0').filter(|path| !path.is_empty()) {
+        let text = crate::read_text(&root.join(path))?;
+        changed.insert(path.to_owned(), every_line(&text));
+    }
+    Ok(changed)
+}
+
+/// The line numbers `1..=n` of a text with `n` lines.
+fn every_line(text: &str) -> Lines {
+    (1..).zip(text.lines()).map(|(number, _)| number).collect()
+}
+
+fn tracked_changes(root: &Path, compare: &str) -> Result<BTreeMap<String, Lines>, String> {
     let base = git(root, &["merge-base", compare, "HEAD"])?;
     let diff = git(
         root,
@@ -449,6 +475,12 @@ diff --git a/crates/b.rs b/crates/b.rs
         let full = BTreeMap::from([("crates/b.rs".to_owned(), file(&[1], &[1]))]);
         assert_eq!(check(&full, &changed), Vec::<String>::new());
         assert_eq!(check(&BTreeMap::new(), &changed), Vec::<String>::new());
+    }
+
+    #[test]
+    fn new_files_count_every_line() {
+        assert_eq!(every_line("a\nb\n\nc"), lines(&[1, 2, 3, 4]));
+        assert_eq!(every_line(""), lines(&[]));
     }
 
     #[test]

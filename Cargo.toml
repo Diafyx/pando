@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/pando-db", "crates/pando-python", "xtask"]
+members = ["crates/pando-db", "crates/pando-python", "crates/pando-sim", "xtask"]
 
 # Shared by every crate. `version` is the only version source: the crate and
 # the Python package always release together with it.

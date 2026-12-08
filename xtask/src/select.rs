@@ -29,6 +29,7 @@ const JOBS: &[(&str, &[&str])] = &[
     ("python", &["rust", "python"]),
     ("coverage", &["rust", "python"]),
     ("semver", &["rust"]),
+    ("sim", &["rust"]),
 ];
 
 /// Jobs that run on every pull request and on no other event.
@@ -149,6 +150,7 @@ mod tests {
                 ("python", python),
                 ("coverage", python),
                 ("semver", semver),
+                ("sim", semver),
                 ("pr-size", true),
             ]
         };
@@ -168,6 +170,7 @@ mod tests {
             ("python", true),
             ("coverage", true),
             ("semver", true),
+            ("sim", true),
             ("pr-size", true),
         ];
         assert_eq!(jobs("pull_request", &["ci"], &[]), all);
@@ -179,6 +182,7 @@ mod tests {
             ("python", true),
             ("coverage", true),
             ("semver", true),
+            ("sim", true),
             ("pr-size", false),
         ];
         assert_eq!(jobs("push", &[], &[]), no_pr);

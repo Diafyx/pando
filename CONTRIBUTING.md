@@ -45,6 +45,7 @@ If one of these tools or uv is missing, `cargo xtask` skips its steps and says s
 | `cargo xtask workflows` | GitHub workflows (actionlint and zizmor). |
 | `cargo xtask python` | Builds the Python package, then runs ruff, mypy and pytest. |
 | `cargo xtask coverage` | Rust and Python tests with coverage, then the coverage gates below. |
+| `cargo xtask sim` | The simulation tests: 1,000,000 seeds, then the self-test. `--seed N` replays one seed. |
 | `cargo xtask semver` | The public Rust API against the latest release (after the first release). |
 | `cargo xtask msrv` | Tests with the minimum supported Rust version. |
 | `cargo xtask pr-size` | The size label your branch will get. |
@@ -69,6 +70,15 @@ All commands use `--locked`. If you change a dependency, commit the updated `Car
 
   The Python tests count too: `cargo xtask coverage` builds the Python extension with coverage turned on and runs pytest against it. It lists any changed lines no test runs, and writes the full report to `target/coverage/lcov.info`. xtask is tooling and is not measured.
 - Tests must be deterministic. A test that fails at random gets the `flaky` label and is fixed or removed, not ignored.
+
+### Simulation tests
+
+All disk access in pando goes through the traits in `pando::io`. The `pando-sim` crate implements them with a simulated disk that, chosen by a seed, fails operations, loses syncs, crashes at any point and tears writes in half. The same seed always does the same thing, on every OS.
+
+- `cargo xtask sim` runs a fixed list of seeds, then a self-test that checks the harness still catches a store with a known bug.
+- When a seed fails, the message shows the seed and the exact command to replay it, for example `cargo xtask sim --store careful --seed 1234`.
+- Code that writes to disk must follow the rules in the `pando::io` docs. The main one: a write is durable only after a later `sync` returns `Ok`.
+- If you change the simulation on purpose, the test `same_result_on_every_platform` fails with the new digest. Update the value in the same pull request.
 
 ## Issues
 
@@ -162,7 +172,7 @@ Every pull request must pass one check: `ci-gate`. It passes when every job that
 
 To save time, CI picks jobs from the files you changed (see `.github/filters.yml`):
 
-- A change to Rust code runs the Rust, Python, coverage and semver jobs.
+- A change to Rust code runs the Rust, Python, coverage, semver and sim jobs.
 - A change to Python code runs the Python and coverage jobs.
 - A change to the workflows or the build files runs everything.
 - The `lint` job always runs.

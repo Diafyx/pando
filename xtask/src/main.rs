@@ -90,6 +90,11 @@ const TASKS: &[Task] = &[
         run: semver,
     },
     Task {
+        name: "sim",
+        about: "Run the simulation tests; `--seed N` replays one seed",
+        run: sim,
+    },
+    Task {
         name: "msrv",
         about: "Run the tests with the minimum supported Rust version",
         run: msrv,
@@ -325,6 +330,36 @@ fn msrv(root: &Path) -> Result<(), String> {
         &["run", &version, "cargo", "xtask", "test"],
         &[],
     )
+}
+
+/// Seeds that `cargo xtask sim` runs by default, about a minute on a CI
+/// runner. The same seeds every time, so a failure never depends on luck.
+const SIM_SEEDS: &str = "1000000";
+
+/// Runs the simulation in release mode. With no arguments it runs
+/// [`SIM_SEEDS`] seeds and the self-test; otherwise it passes the arguments
+/// to `pando-sim`, such as `--seed 42` or `--store careless`.
+fn sim(root: &Path) -> Result<(), String> {
+    let extra: Vec<String> = env::args().skip(2).collect();
+    let base = [
+        "run",
+        "--quiet",
+        "--release",
+        "--locked",
+        "--package",
+        "pando-sim",
+        "--",
+    ];
+    let runs: Vec<Vec<&str>> = if extra.is_empty() {
+        vec![vec!["--seeds", SIM_SEEDS], vec!["--self-test"]]
+    } else {
+        vec![extra.iter().map(String::as_str).collect()]
+    };
+    for args in runs {
+        let all: Vec<&str> = base.iter().copied().chain(args).collect();
+        cargo(root, &all, &[])?;
+    }
+    Ok(())
 }
 
 /// The version before the first release. The first release raises it, so
