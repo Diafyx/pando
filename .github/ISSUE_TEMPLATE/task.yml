@@ -1,0 +1,45 @@
+name: Task
+description: A planned piece of work with a clear scope and acceptance criteria.
+type: Task
+labels: ["status/triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For planned work. To report a bug or ask for a feature, use those forms instead.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What this task does, in one or two sentences.
+    validations:
+      required: true
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: What this task changes, and what it leaves for other issues.
+      value: |
+        In scope:
+        -
+
+        Out of scope:
+        -
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Checks that are true when the task is done. Keep the Definition of Done line.
+      value: |
+        - [ ]
+
+        ---
+
+        **Definition of Done**: acceptance criteria met; tests added and coverage gates passing; docs updated where behaviour changed; CI updated if a component, folder, tool or supported version was added.
+    validations:
+      required: true

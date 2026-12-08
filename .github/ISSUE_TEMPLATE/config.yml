@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security issue
+    url: https://github.com/Diafyx/pando/security/advisories/new
+    about: Report it privately, never in a public issue.
+  - name: Ask a question
+    url: https://github.com/Diafyx/pando/discussions
+    about: Questions and ideas that are not yet a bug or a feature request.

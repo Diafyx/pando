@@ -1,0 +1,68 @@
+name: Bug report
+description: pando does not work as documented.
+type: Bug
+labels: ["type/bug", "status/triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Please search the open issues first.
+        **Do not report security issues here.** Report them privately, as [SECURITY.md](https://github.com/Diafyx/pando/blob/main/SECURITY.md) explains.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What went wrong. Paste any error message in full.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: The smallest code or steps that show the bug. Code that runs as is helps most. Put code between lines of three backticks.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+      description: What you expected to happen instead.
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: pando version or commit
+      placeholder: "0.1.0 or 1a2b3c4"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: interface
+    attributes:
+      label: How do you use pando?
+      options:
+        - Rust crate (pando-db)
+        - Python package (pando-db)
+        - Both
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, and the Rust or Python version.
+      placeholder: "Ubuntu 24.04, Rust 1.100.1 / Windows 11, Python 3.13"
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Logs or other context
+      description: Anything else that helps, such as database size or number of branches.
