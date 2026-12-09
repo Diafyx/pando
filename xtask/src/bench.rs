@@ -76,7 +76,7 @@ pub fn run(root: &Path) -> Result<(), String> {
 }
 
 /// `target`, or `CARGO_TARGET_DIR` when it is set, as an absolute path.
-fn target_dir(root: &Path) -> PathBuf {
+pub(crate) fn target_dir(root: &Path) -> PathBuf {
     env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), |dir| root.join(dir))
 }
 

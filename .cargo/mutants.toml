@@ -1,0 +1,14 @@
+# Settings for cargo-mutants, which `cargo xtask mutants` runs.
+#
+# A mutant is a small change to the code, such as `<` to `<=`. Each one
+# should make a test fail. Exclude a mutant here only when no test can catch
+# it, and say why.
+
+exclude_re = [
+    # Skipping the flush leaves the data in the OS cache, where reads still
+    # find it. Only a power cut would show the difference.
+    '<impl File for fs::File>::sync ',
+    # The store with the deliberate bug, used only by the self-test. A
+    # mutation keeps it buggy, so the self-test still passes.
+    'for Careless>',
+]

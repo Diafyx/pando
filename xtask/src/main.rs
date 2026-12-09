@@ -14,6 +14,7 @@ mod bench;
 mod coverage;
 mod filters;
 mod hygiene;
+mod report;
 mod select;
 mod size;
 
@@ -101,6 +102,11 @@ const TASKS: &[Task] = &[
         run: bench::run,
     },
     Task {
+        name: "mutants",
+        about: "Check that the tests catch small changes to the code (cargo-mutants)",
+        run: mutants,
+    },
+    Task {
         name: "msrv",
         about: "Run the tests with the minimum supported Rust version",
         run: msrv,
@@ -119,6 +125,11 @@ const TASKS: &[Task] = &[
         name: "pr-hygiene",
         about: "Check a pull request against the pull request rules (CI only)",
         run: hygiene::run,
+    },
+    Task {
+        name: "ci-failure",
+        about: "Open or update the tracking issue of a failed scheduled run (CI only)",
+        run: report::run,
     },
 ];
 
@@ -366,6 +377,31 @@ fn sim(root: &Path) -> Result<(), String> {
         cargo(root, &all, &[])?;
     }
     Ok(())
+}
+
+/// The crates that mutation testing changes. Not xtask, which is the build
+/// tool, and not pando-python, which pytest tests: cargo-mutants runs only
+/// `cargo test`. Settings and exclusions are in `.cargo/mutants.toml`.
+const MUTANT_CRATES: &[&str] = &["pando-db", "pando-sim"];
+
+/// Runs cargo-mutants, which changes the code in small ways and fails if a
+/// change passes every test. The lists of results are in
+/// `target/mutants/mutants.out`.
+fn mutants(root: &Path) -> Result<(), String> {
+    if tool_missing(
+        "cargo",
+        &["mutants", "--version"],
+        "cargo install cargo-mutants --locked",
+    )? {
+        return Ok(());
+    }
+    let output = bench::target_dir(root).join("mutants");
+    let output = output.to_string_lossy();
+    let mut args = vec!["mutants", "--no-shuffle", "--output", &output];
+    for krate in MUTANT_CRATES {
+        args.extend(["--package", krate]);
+    }
+    cargo(root, &args, &[])
 }
 
 /// The version before the first release. The first release raises it, so

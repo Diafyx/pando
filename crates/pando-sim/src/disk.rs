@@ -291,9 +291,7 @@ impl File for SimFile {
 fn write(bytes: &mut Vec<u8>, offset: u64, data: &[u8]) {
     let start = usize_of(offset);
     let end = start + data.len();
-    if bytes.len() < end {
-        bytes.resize(end, 0);
-    }
+    bytes.resize(bytes.len().max(end), 0);
     bytes[start..end].copy_from_slice(data);
 }
 
