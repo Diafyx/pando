@@ -140,48 +140,30 @@ impl Storage for Dir {
 }
 
 impl File for fs::File {
-    #[cfg(unix)]
     fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> io::Result<()> {
-        std::os::unix::fs::FileExt::read_exact_at(self, buf, offset)
-    }
-
-    #[cfg(windows)]
-    fn read_exact_at(&self, mut buf: &mut [u8], mut offset: u64) -> io::Result<()> {
-        use std::os::windows::fs::FileExt;
-        while !buf.is_empty() {
-            match self.seek_read(buf, offset) {
-                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
-                Ok(n) => {
-                    buf = &mut buf[n..];
-                    offset += n as u64;
-                }
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(e),
-            }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::FileExt::read_exact_at(self, buf, offset)
         }
-        Ok(())
+        #[cfg(windows)]
+        {
+            read_all_at(buf, offset, |part, at| {
+                std::os::windows::fs::FileExt::seek_read(self, part, at)
+            })
+        }
     }
 
-    #[cfg(unix)]
     fn write_all_at(&self, buf: &[u8], offset: u64) -> io::Result<()> {
-        std::os::unix::fs::FileExt::write_all_at(self, buf, offset)
-    }
-
-    #[cfg(windows)]
-    fn write_all_at(&self, mut buf: &[u8], mut offset: u64) -> io::Result<()> {
-        use std::os::windows::fs::FileExt;
-        while !buf.is_empty() {
-            match self.seek_write(buf, offset) {
-                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
-                Ok(n) => {
-                    buf = &buf[n..];
-                    offset += n as u64;
-                }
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(e),
-            }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::FileExt::write_all_at(self, buf, offset)
         }
-        Ok(())
+        #[cfg(windows)]
+        {
+            write_all_at(buf, offset, |part, at| {
+                std::os::windows::fs::FileExt::seek_write(self, part, at)
+            })
+        }
     }
 
     fn sync(&self) -> io::Result<()> {
@@ -194,5 +176,135 @@ impl File for fs::File {
 
     fn set_len(&self, len: u64) -> io::Result<()> {
         fs::File::set_len(self, len)
+    }
+}
+
+// Windows has no call that reads or writes a whole buffer at an offset, only
+// calls that may do part of it. These loops repeat the call until it is done.
+// Tests build them on every OS, so the loops are tested on Linux too.
+
+/// Fills `buf` from `offset`, calling `read` until it is full. Retries when
+/// `read` is interrupted, and fails with `UnexpectedEof` if it returns 0.
+#[cfg(any(windows, test))]
+fn read_all_at(
+    mut buf: &mut [u8],
+    mut offset: u64,
+    mut read: impl FnMut(&mut [u8], u64) -> io::Result<usize>,
+) -> io::Result<()> {
+    while !buf.is_empty() {
+        match read(buf, offset) {
+            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(n) => {
+                buf = &mut buf[n..];
+                offset += n as u64;
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+/// Writes all of `buf` at `offset`, calling `write` until it is done.
+/// Retries when `write` is interrupted, and fails with `WriteZero` if it
+/// returns 0.
+#[cfg(any(windows, test))]
+fn write_all_at(
+    mut buf: &[u8],
+    mut offset: u64,
+    mut write: impl FnMut(&[u8], u64) -> io::Result<usize>,
+) -> io::Result<()> {
+    while !buf.is_empty() {
+        match write(buf, offset) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(n) => {
+                buf = &buf[n..];
+                offset += n as u64;
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fake disk call: fails with `first` once if given, then does at most
+    /// 4 bytes at a time. Records every offset it is called with.
+    struct Fake {
+        first: Option<io::ErrorKind>,
+        offsets: Vec<u64>,
+    }
+
+    impl Fake {
+        fn new(first: Option<io::ErrorKind>) -> Self {
+            Self {
+                first,
+                offsets: Vec::new(),
+            }
+        }
+
+        fn call(&mut self, len: usize, offset: u64) -> io::Result<usize> {
+            self.offsets.push(offset);
+            match self.first.take() {
+                Some(kind) => Err(kind.into()),
+                None => Ok(len.min(4)),
+            }
+        }
+    }
+
+    const DATA: [u8; 12] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+
+    fn at(offset: u64) -> usize {
+        usize::try_from(offset).unwrap()
+    }
+
+    #[test]
+    fn read_repeats_short_reads_and_retries_interrupts() {
+        let mut fake = Fake::new(Some(io::ErrorKind::Interrupted));
+        let mut buf = [0; 7];
+        read_all_at(&mut buf, 2, |part, offset| {
+            let n = fake.call(part.len(), offset)?;
+            part[..n].copy_from_slice(&DATA[at(offset)..at(offset) + n]);
+            Ok(n)
+        })
+        .unwrap();
+        assert_eq!(buf, [2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(fake.offsets, [2, 2, 6]);
+    }
+
+    #[test]
+    fn write_repeats_short_writes_and_retries_interrupts() {
+        let mut fake = Fake::new(Some(io::ErrorKind::Interrupted));
+        let mut disk = [0; 12];
+        write_all_at(&DATA[..7], 2, |part, offset| {
+            let n = fake.call(part.len(), offset)?;
+            disk[at(offset)..at(offset) + n].copy_from_slice(&part[..n]);
+            Ok(n)
+        })
+        .unwrap();
+        assert_eq!(disk, [0, 0, 0, 1, 2, 3, 4, 5, 6, 0, 0, 0]);
+        assert_eq!(fake.offsets, [2, 2, 6]);
+    }
+
+    #[test]
+    fn other_errors_and_zero_stop_the_loop() {
+        let denied = Some(io::ErrorKind::PermissionDenied);
+        let mut fake = Fake::new(denied);
+        let error = read_all_at(&mut [0; 3], 0, |part, at| fake.call(part.len(), at));
+        assert_eq!(error.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        let mut fake = Fake::new(denied);
+        let error = write_all_at(&[0; 3], 0, |part, at| fake.call(part.len(), at));
+        assert_eq!(error.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+
+        let error = read_all_at(&mut [0; 3], 0, |_, _| Ok(0));
+        assert_eq!(error.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+        let error = write_all_at(&[0; 3], 0, |_, _| Ok(0));
+        assert_eq!(error.unwrap_err().kind(), io::ErrorKind::WriteZero);
+        assert!(read_all_at(&mut [], 0, |_, _| Ok(0)).is_ok());
+        assert!(write_all_at(&[], 0, |_, _| Ok(0)).is_ok());
     }
 }

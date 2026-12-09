@@ -1,0 +1,114 @@
+name: Nightly
+
+# Checks that are too slow for a pull request: a long simulation run on new
+# seeds every night, and mutation testing. They do not gate pull requests. A
+# failure opens one "Nightly failed" issue, or comments on it if it is open.
+on:
+  schedule:
+    - cron: "47 2 * * *"
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Print the issue a failure would open, instead of opening it
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # Built from crates.io like the tools in ci.yml. Update it here by hand.
+  CARGO_MUTANTS_VERSION: 27.1.0
+  # Seeds per night. Each run starts at run number x this, so no two runs
+  # test the same seeds, and none repeats the fixed seeds of the PR job.
+  NIGHTLY_SEEDS: 50000000
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # A failure prints the seed and the command that replays it.
+  sim:
+    name: sim
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: cargo-${{ runner.os }}-sim-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-sim-
+      - run: cargo xtask sim --start "$((GITHUB_RUN_NUMBER * NIGHTLY_SEEDS))" --seeds "$NIGHTLY_SEEDS"
+
+  # Fails if a small change to the code passes every test. The log lists
+  # each change that no test caught. cargo-mutants builds in copies of the
+  # tree, so target/ is not cached.
+  mutants:
+    name: mutants
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install
+      - id: cargo-mutants
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-mutants
+          key: cargo-mutants-${{ runner.os }}-${{ env.CARGO_MUTANTS_VERSION }}
+      - name: Install cargo-mutants
+        if: steps.cargo-mutants.outputs.cache-hit != 'true'
+        run: cargo install --locked "cargo-mutants@$CARGO_MUTANTS_VERSION"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: cargo-${{ runner.os }}-mutants-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-mutants-
+      - run: cargo xtask mutants
+
+  # Opens or updates the tracking issue. A manual run with dry-run prints
+  # what it would post, even if every job passed.
+  report:
+    name: report
+    needs: [sim, mutants]
+    if: always() && (inputs.dry-run || contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write # opens the tracking issue or comments on it
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install
+      - run: cargo xtask ci-failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          WORKFLOW: ${{ github.workflow }}
+          RESULTS: sim=${{ needs.sim.result }} mutants=${{ needs.mutants.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DRY_RUN: ${{ inputs.dry-run }}

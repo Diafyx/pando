@@ -101,7 +101,9 @@ const SELF_TEST_SEEDS: u64 = 1000;
 /// The `pando-sim` command line. Returns the report to print, or the
 /// failure.
 ///
-/// - `--seeds N`: run seeds `0..N` (default 1000).
+/// - `--seeds N`: run `N` seeds (default 1000).
+/// - `--start N`: start at seed `N` (default 0), so a long run can test
+///   seeds that earlier runs did not.
 /// - `--seed N`: run only seed `N`, to replay a failure.
 /// - `--store careful|careless`: the store to test (default `careful`).
 /// - `--self-test`: check that the harness catches the careless store and
@@ -111,7 +113,7 @@ const SELF_TEST_SEEDS: u64 = 1000;
 ///
 /// A usage error, or the failure of a seed with how to replay it.
 pub fn cli(args: &[String]) -> Result<String, String> {
-    let mut seeds = 0..1000;
+    let (mut start, mut count) = (0, 1000);
     let mut store = STORES[0];
     let mut self_test = false;
     let mut args = args.iter().map(String::as_str);
@@ -122,11 +124,9 @@ pub fn cli(args: &[String]) -> Result<String, String> {
                 .map_err(|_| format!("{arg}: `{text}` is not a whole number"))
         };
         match arg {
-            "--seeds" => seeds = 0..number(value()?)?,
-            "--seed" => {
-                let seed = number(value()?)?;
-                seeds = seed..seed.saturating_add(1);
-            }
+            "--seeds" => count = number(value()?)?,
+            "--start" => start = number(value()?)?,
+            "--seed" => (start, count) = (number(value()?)?, 1),
             "--store" => {
                 let name = value()?;
                 store = STORES.iter().find(|s| **s == name).ok_or(format!(
@@ -137,7 +137,7 @@ pub fn cli(args: &[String]) -> Result<String, String> {
             "--self-test" => self_test = true,
             _ => {
                 return Err(format!(
-                    "unknown argument `{arg}`. Usage: pando-sim [--seeds N | --seed N] \
+                    "unknown argument `{arg}`. Usage: pando-sim [--seeds N] [--start N] [--seed N] \
                      [--store {}] [--self-test]",
                     STORES.join("|")
                 ));
@@ -152,16 +152,21 @@ pub fn cli(args: &[String]) -> Result<String, String> {
     } else {
         run::<toy::Careful>
     };
-    let (first, count) = (seeds.start, seeds.end - seeds.start);
+    if start.checked_add(count.saturating_sub(1)).is_none() {
+        return Err(format!(
+            "{count} seeds from {start} go past the last seed, {}",
+            u64::MAX
+        ));
+    }
     let mut digest = disk::Fnv::new();
-    for seed in seeds {
+    for seed in (0..count).map(|i| start + i) {
         let result = run_one(seed).map_err(|failure| {
             format!("{failure}\nReplay with: cargo xtask sim --store {store} --seed {seed}")
         })?;
         digest.add(&result.to_le_bytes());
     }
     Ok(format!(
-        "{store}: {count} seed(s) from {first} passed, digest {:#018x}",
+        "{store}: {count} seed(s) from {start} passed, digest {:#018x}",
         digest.finish()
     ))
 }

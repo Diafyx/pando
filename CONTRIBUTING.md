@@ -49,6 +49,7 @@ If one of these tools or uv is missing, `cargo xtask` skips its steps and says s
 | `cargo xtask bench` | The benchmarks, compared with the merge base of `origin/main` (Linux only). |
 | `cargo xtask semver` | The public Rust API against the latest release (after the first release). |
 | `cargo xtask msrv` | Tests with the minimum supported Rust version. |
+| `cargo xtask mutants` | Mutation testing of pando-db and pando-sim (cargo-mutants). Slow; CI runs it every night. |
 | `cargo xtask pr-size` | The size label your branch will get. |
 
 Set `UV_PYTHON` to test the Python package with another version, for example `UV_PYTHON=3.10 cargo xtask python`.
@@ -77,6 +78,7 @@ All commands use `--locked`. If you change a dependency, commit the updated `Car
 All disk access in pando goes through the traits in `pando::io`. The `pando-sim` crate implements them with a simulated disk that, chosen by a seed, fails operations, loses syncs, crashes at any point and tears writes in half. The same seed always does the same thing, on every OS.
 
 - `cargo xtask sim` runs a fixed list of seeds, then a self-test that checks the harness still catches a store with a known bug.
+- `--start N --seeds M` runs `M` seeds from seed `N`, to test seeds that other runs did not.
 - When a seed fails, the message shows the seed and the exact command to replay it, for example `cargo xtask sim --store careful --seed 1234`.
 - Code that writes to disk must follow the rules in the `pando::io` docs. The main one: a write is durable only after a later `sync` returns `Ok`.
 - If you change the simulation on purpose, the test `same_result_on_every_platform` fails with the new digest. Update the value in the same pull request.
@@ -189,6 +191,15 @@ To save time, CI picks jobs from the files you changed (see `.github/filters.yml
 Every tracked file must match a group in `.github/filters.yml`. If you add a file that matches none, `cargo xtask filters` fails and tells you which file. Add it to the right group.
 
 GitHub has few macOS runners, so pull requests skip macOS with Rust 1.96 and with Python 3.10. Those jobs run after every merge and every day. Add the `ci:full` label to run every job on every OS, for example when you change platform-specific code.
+
+### Nightly and canary
+
+Two scheduled workflows run checks that are too slow or too early for a pull request. They do not gate pull requests.
+
+- **Nightly** (`.github/workflows/nightly.yml`), every night: 50,000,000 simulation seeds, new ones each night, and mutation testing. Mutation testing makes small changes to the code, such as `<` to `<=`, and fails if one of them passes every test. Exclude a change in `.cargo/mutants.toml` only when no test can catch it, with a comment that says why.
+- **Canary** (`.github/workflows/canary.yml`), every Monday: the tests with Rust beta and nightly, Clippy with Rust beta, and the Python package with the next CPython pre-release.
+
+A failure opens one issue labelled `ci:failure`, such as "Nightly failed", or adds a comment to it if it is still open. Close the issue after the fix. To see the issue a failure would open, start the workflow by hand with `dry-run` checked.
 
 ## Labels
 

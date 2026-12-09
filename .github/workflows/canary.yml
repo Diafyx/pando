@@ -1,0 +1,114 @@
+name: Canary
+
+# Tests with toolchains that are not released yet: Rust beta and nightly, and
+# the next CPython pre-release. A failure here warns early, before the
+# toolchain reaches users. It does not gate pull requests. A failure opens one
+# "Canary failed" issue, or comments on it if it is open.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Print the issue a failure would open, instead of opening it
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # The next CPython. Move it on when this version is released and the
+  # supported versions in pyproject.toml and ci.yml include it.
+  CANARY_PYTHON: "3.16"
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # RUSTUP_TOOLCHAIN overrides rust-toolchain.toml, so every cargo command,
+  # xtask included, uses the matrix toolchain. Clippy runs on beta only:
+  # nightly sometimes ships without it.
+  rust:
+    name: rust (${{ matrix.os }}, ${{ matrix.toolchain }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        toolchain: [beta, nightly]
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - run: cargo xtask test
+      - name: Clippy
+        if: matrix.toolchain == 'beta' && matrix.os == 'ubuntu-latest'
+        run: |
+          rustup component add clippy
+          cargo xtask lint
+
+  # The Python package with the next CPython pre-release. uv may pick an
+  # older Python when the requested one is not installed, so install it
+  # first and check the version afterwards.
+  python:
+    name: python (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install Rust
+        run: rustup toolchain install
+      - name: Install Python
+        run: uv python install "$CANARY_PYTHON"
+      - run: cargo xtask python
+        env:
+          UV_PYTHON: ${{ env.CANARY_PYTHON }}
+      - name: Check the Python version
+        run: uv run --locked --no-sync python -c "import sys; assert sys.version.startswith('$CANARY_PYTHON.'), sys.version"
+
+  report:
+    name: report
+    needs: [rust, python]
+    if: always() && (inputs.dry-run || contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write # opens the tracking issue or comments on it
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install
+      - run: cargo xtask ci-failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          WORKFLOW: ${{ github.workflow }}
+          RESULTS: rust=${{ needs.rust.result }} python=${{ needs.python.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DRY_RUN: ${{ inputs.dry-run }}

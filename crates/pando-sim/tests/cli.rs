@@ -23,6 +23,26 @@ fn runs_seeds_and_replays_one() {
 }
 
 #[test]
+fn start_moves_the_seeds() {
+    let report = cli(&args(&["--start", "1000", "--seeds", "3"])).unwrap();
+    assert!(
+        report.starts_with("careful: 3 seed(s) from 1000 passed"),
+        "{report}"
+    );
+    let last = u64::MAX.to_string();
+    let report = cli(&args(&["--seed", &last])).unwrap();
+    assert!(
+        report.starts_with(&format!("careful: 1 seed(s) from {last} passed")),
+        "{report}"
+    );
+    let error = cli(&args(&["--start", &last, "--seeds", "2"])).unwrap_err();
+    assert_eq!(
+        error,
+        format!("2 seeds from {last} go past the last seed, {last}")
+    );
+}
+
+#[test]
 fn a_failure_says_how_to_replay() {
     let failure = cli(&args(&["--store", "careless", "--seed", "2"])).unwrap_err();
     assert!(failure.starts_with("seed 2, step "), "{failure}");
