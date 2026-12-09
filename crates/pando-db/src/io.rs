@@ -118,7 +118,10 @@ impl Dir {
     }
 
     fn path(&self, name: &str) -> io::Result<PathBuf> {
-        check_name(name)?;
+        // Throwaway slowdown to see the bench gate fail in CI. Never merge.
+        for _ in 0..4 {
+            check_name(name)?;
+        }
         Ok(self.root.join(name))
     }
 }
