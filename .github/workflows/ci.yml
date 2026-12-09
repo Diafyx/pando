@@ -29,6 +29,9 @@ env:
   # Built the same way, for the coverage and semver jobs.
   CARGO_LLVM_COV_VERSION: 0.9.2
   CARGO_SEMVER_CHECKS_VERSION: 0.51.0
+  # The bench job's runner. It must match the gungraun version in
+  # crates/pando-bench/Cargo.toml; Gungraun stops with an error if not.
+  BENCH_RUNNER_VERSION: 0.20.0
   # Incremental builds only help when the same files change again.
   CARGO_INCREMENTAL: 0
   CARGO_TERM_COLOR: always
@@ -53,6 +56,8 @@ jobs:
       coverage: ${{ steps.select.outputs.coverage }}
       semver: ${{ steps.select.outputs.semver }}
       sim: ${{ steps.select.outputs.sim }}
+      bench: ${{ steps.select.outputs.bench }}
+      bench-accept: ${{ steps.select.outputs.bench-accept }}
       pr-size: ${{ steps.select.outputs.pr-size }}
       allowed-skips: ${{ steps.select.outputs.allowed-skips }}
     steps:
@@ -65,7 +70,7 @@ jobs:
         with:
           filters: .github/filters.yml
       # Read the labels now rather than from the event payload, so adding
-      # ci:full and re-running the workflow takes effect.
+      # ci:full or bench:accept and re-running all jobs takes effect.
       - id: labels
         if: github.event_name == 'pull_request'
         env:
@@ -302,6 +307,53 @@ jobs:
           restore-keys: cargo-${{ runner.os }}-sim-
       - run: cargo xtask sim
 
+  # The benchmark gate. Counts the CPU instructions of each benchmark on the
+  # merge base and on this change (Gungraun under Valgrind, so the counts do
+  # not depend on how busy the runner is), and fails if one grows by more
+  # than 2%. The report is in the job summary. With the bench:accept label a
+  # slowdown is reported but does not fail the job.
+  bench:
+    name: bench
+    needs: changes
+    if: needs.changes.outputs.bench == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install Rust
+        run: rustup toolchain install
+      - name: Install Valgrind
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends valgrind
+      - id: gungraun-runner
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/gungraun-runner
+          key: gungraun-runner-${{ runner.os }}-${{ env.BENCH_RUNNER_VERSION }}
+      - name: Install gungraun-runner
+        if: steps.gungraun-runner.outputs.cache-hit != 'true'
+        run: cargo install --locked "gungraun-runner@$BENCH_RUNNER_VERSION"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+            !target/bench/
+          key: cargo-${{ runner.os }}-bench-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-bench-
+      # A pull request compares with its base branch, any other run with the
+      # commit before it.
+      - run: cargo xtask bench
+        env:
+          COMPARE: ${{ github.base_ref && format('origin/{0}', github.base_ref) || 'HEAD^' }}
+          BENCH_ACCEPT: ${{ needs.changes.outputs.bench-accept }}
+
   # Sets exactly one size/* label from the changed lines (files marked
   # linguist-generated, such as the lock files, do not count), and fails a
   # size/XXL pull request whose "Why is this PR large?" section is empty.
@@ -353,7 +405,7 @@ jobs:
   ci-gate:
     name: ci-gate
     if: always()
-    needs: [changes, lint, rust, python, coverage, semver, sim, pr-size]
+    needs: [changes, lint, rust, python, coverage, semver, sim, bench, pr-size]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

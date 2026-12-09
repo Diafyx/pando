@@ -10,6 +10,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Output, Stdio};
 
+mod bench;
 mod coverage;
 mod filters;
 mod hygiene;
@@ -93,6 +94,11 @@ const TASKS: &[Task] = &[
         name: "sim",
         about: "Run the simulation tests; `--seed N` replays one seed",
         run: sim,
+    },
+    Task {
+        name: "bench",
+        about: "Run the benchmarks and compare them with the merge base (Gungraun)",
+        run: bench::run,
     },
     Task {
         name: "msrv",

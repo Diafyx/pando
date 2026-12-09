@@ -1,0 +1,31 @@
+[package]
+name = "pando-bench"
+description = "Benchmarks for pando, measured in CPU instructions with Gungraun"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+# Test tooling only, never published.
+publish = false
+
+[dev-dependencies]
+pando-db = { path = "../pando-db" }
+
+# Valgrind runs only on Linux, so other systems skip the benchmark library.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# Must match the gungraun-runner version CI installs (BENCH_RUNNER_VERSION in ci.yml).
+gungraun = "=0.20.0"
+
+# The library is empty; only `benches/` has benchmarks. Without this, cargo
+# would also pass the Gungraun options to the library's empty test harness.
+[lib]
+bench = false
+
+[[bench]]
+name = "io"
+harness = false
+
+[lints]
+workspace = true
