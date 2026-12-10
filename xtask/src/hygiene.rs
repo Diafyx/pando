@@ -77,6 +77,8 @@ struct PullRequest {
 struct Issue {
     open: bool,
     is_pull_request: bool,
+    /// Opened by `cargo xtask ci-failure`, which sets no milestone.
+    is_ci_failure: bool,
     milestone: Option<String>,
 }
 
@@ -287,6 +289,7 @@ fn check_issues(pr: &PullRequest, issues: &BTreeMap<u64, Option<Issue>>) -> Vec<
             }
             Some(issue) => {
                 if let Some(milestone) = &pr.milestone
+                    && !issue.is_ci_failure
                     && issue.milestone.as_ref() != Some(milestone)
                 {
                     problems.push(format!(
@@ -479,7 +482,10 @@ fn fetch_issue(root: &Path, repo: &str, number: u64) -> Result<Option<Issue>, St
     let fields = gh_api(
         root,
         &format!("repos/{repo}/issues/{number}"),
-        r#".state, (.milestone.title // ""), has("pull_request")"#,
+        &format!(
+            r#".state, (.milestone.title // ""), has("pull_request"), any(.labels[]; .name == "{}")"#,
+            crate::report::LABEL,
+        ),
     )?;
     Ok(fields.map(|fields| {
         let lines: Vec<&str> = fields.lines().collect();
@@ -488,6 +494,7 @@ fn fetch_issue(root: &Path, repo: &str, number: u64) -> Result<Option<Issue>, St
             open: field(0) == "open",
             milestone: (!field(1).is_empty()).then(|| field(1).to_owned()),
             is_pull_request: field(2) == "true",
+            is_ci_failure: field(3) == "true",
         }
     }))
 }
@@ -538,6 +545,7 @@ mod tests {
         Issue {
             open: true,
             is_pull_request: false,
+            is_ci_failure: false,
             milestone: Some(milestone.to_owned()),
         }
     }
@@ -681,6 +689,7 @@ mod tests {
         let issue = |open, is_pull_request, milestone: &str| Issue {
             open,
             is_pull_request,
+            is_ci_failure: false,
             milestone: Some(milestone.to_owned()),
         };
         let cases = [
@@ -702,6 +711,29 @@ mod tests {
             ..good()
         };
         assert_one(&pr, "Set the milestone");
+    }
+
+    #[test]
+    fn ci_failure_issues_need_no_matching_milestone() {
+        let check_issue = |open, is_ci_failure| {
+            let issue = Issue {
+                open,
+                is_pull_request: false,
+                is_ci_failure,
+                milestone: None,
+            };
+            let issues = BTreeMap::from([(6, Some(open_issue("bootstrap"))), (7, Some(issue))]);
+            check(&good(), &issues)
+        };
+        assert_eq!(check_issue(true, true), Vec::<String>::new());
+
+        let found = check_issue(true, false);
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert!(found[0].contains("differs from #7's milestone `none`"));
+
+        let found = check_issue(false, true);
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert!(found[0].contains("#7 is closed"));
     }
 
     #[test]

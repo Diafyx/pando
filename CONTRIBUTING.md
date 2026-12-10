@@ -155,7 +155,7 @@ The title must be `type(scope): summary`:
 
 - Exactly one `type/*` label, matching the title type as in the table above.
 - At least one `area/*` label, including the one for the title scope (a `deps` scope needs no matching label).
-- The same milestone as the linked issue.
+- The same milestone as the linked issue. A `ci:failure` issue is opened without one, so its milestone is not compared.
 
 Maintainers set labels and milestones, so a first-time contributor can leave them to us.
 
