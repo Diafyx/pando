@@ -322,7 +322,7 @@ fn totals(report: &BTreeMap<String, FileCoverage>) -> (usize, usize) {
 /// The percentage, or `None` when there are no lines to measure.
 #[expect(clippy::cast_precision_loss, reason = "line counts are far below 2^52")]
 fn percent(covered: usize, total: usize) -> Option<f64> {
-    (total > 0).then(|| covered as f64 * 100.0 / total as f64)
+    (total > 0).then_some(covered as f64 * 100.0 / total as f64)
 }
 
 fn summary(report: &BTreeMap<String, FileCoverage>) -> String {
