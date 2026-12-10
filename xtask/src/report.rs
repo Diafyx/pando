@@ -18,7 +18,7 @@ use std::env;
 use std::path::Path;
 
 /// The label of the tracking issues.
-const LABEL: &str = "ci:failure";
+pub(crate) const LABEL: &str = "ci:failure";
 
 pub(crate) fn run(root: &Path) -> Result<(), String> {
     let var = |name: &str| {
