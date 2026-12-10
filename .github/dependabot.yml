@@ -1,0 +1,57 @@
+# Weekly version updates. For each ecosystem, minor and patch updates share
+# one pull request, and each major update gets its own. A new version waits 14
+# days, so a bad release is usually found before it gets here. Security fixes
+# do not wait and are not grouped.
+#
+# `pr-hygiene` checks the titles and labels. The prefix holds the whole
+# `type(scope)`: with `include: scope`, Dependabot would write `deps-dev` for
+# development dependencies, which is not an allowed scope.
+#
+# Dependabot cannot see the tool versions in the `env` blocks of the workflows.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 14
+    commit-message:
+      prefix: build(deps)
+    labels: [dependencies, type/build, area/core]
+    groups:
+      cargo-minor:
+        update-types: [minor, patch]
+        # Needs the same version in BENCH_RUNNER_VERSION (ci.yml), so its
+        # pull request needs a manual change before `bench` passes.
+        exclude-patterns: [gungraun]
+
+  # The developer tools in pyproject.toml.
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 14
+    commit-message:
+      prefix: build(deps)
+    labels: [dependencies, type/build, area/ci]
+    groups:
+      uv-minor:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 14
+    commit-message:
+      prefix: ci(deps)
+    labels: [dependencies, type/ci, area/ci]
+    groups:
+      actions-minor:
+        update-types: [minor, patch]

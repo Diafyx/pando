@@ -177,6 +177,13 @@ A `size/XXL` pull request fails unless its "Why is this PR large?" section expla
 
 Dependabot and release-please pull requests skip the branch, issue and template rules. Their titles and labels are still checked.
 
+Dependabot (`.github/dependabot.yml`) looks for new versions of the Rust crates, the Python tools and the GitHub actions every Monday. Minor and patch updates share one pull request per ecosystem, and each major update gets its own. A version must be 14 days old, except for a security fix.
+
+Two things still need a manual change:
+
+- The tool versions in the workflow `env` blocks, such as `CARGO_DENY_VERSION`. Dependabot cannot see them.
+- A `gungraun` update. Set `BENCH_RUNNER_VERSION` in `.github/workflows/ci.yml` to the same version in that pull request, or `bench` fails.
+
 ## CI
 
 Every pull request must pass one check: `ci-gate`. It passes when every job that should run has passed.
@@ -200,6 +207,13 @@ Two scheduled workflows run checks that are too slow or too early for a pull req
 - **Canary** (`.github/workflows/canary.yml`), every Monday: the tests with Rust beta and nightly, Clippy with Rust beta, and the Python package with the next CPython pre-release.
 
 A failure opens one issue labelled `ci:failure`, such as "Nightly failed", or adds a comment to it if it is still open. Close the issue after the fix. To see the issue a failure would open, start the workflow by hand with `dry-run` checked.
+
+### Security scanning
+
+Both put what they find in the repository's Security tab.
+
+- **CodeQL** looks for security bugs in the Rust code, the Python code and the workflows. It uses GitHub's default setup, so it has no workflow file; a maintainer changes it in the repository settings.
+- **OpenSSF Scorecard** (`.github/workflows/scorecard.yml`) rates how the repository is run, such as pinned actions and token permissions. It runs after every merge and every Tuesday, and the result is public on [scorecard.dev](https://scorecard.dev/viewer/?uri=github.com/Diafyx/pando).
 
 ## Labels
 
