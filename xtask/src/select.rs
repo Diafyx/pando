@@ -6,6 +6,8 @@
 //! - `CHANGED_GROUPS`: the `changes` output of dorny/paths-filter, a JSON list
 //!   of the groups in `.github/filters.yml` that the changed files match.
 //! - `PR_LABELS`: a JSON list of the pull request's labels.
+//! - `CI_FULL`: `true` when another workflow calls CI with input `full`, as
+//!   the release workflow does. It runs every job, like the `ci:full` label.
 //!
 //! It writes `<job>=true|false` lines, `allowed-skips=<jobs>` and
 //! `bench-accept=true|false` to the file in `GITHUB_OUTPUT`, and to standard
@@ -52,23 +54,26 @@ pub fn run(_root: &Path) -> Result<(), String> {
         .map_err(|e| format!("CHANGED_GROUPS: {e}"))?;
     let labels = parse_list(&env::var("PR_LABELS").unwrap_or_default())
         .map_err(|e| format!("PR_LABELS: {e}"))?;
-    let text = render(&select(&event, &groups, &labels)?) + &bench_accept(&labels);
+    let full = env::var("CI_FULL").is_ok_and(|value| value == "true");
+    let text = render(&select(&event, &groups, &labels, full)?) + &bench_accept(&labels);
     print!("{text}");
     crate::append_env_file("GITHUB_OUTPUT", &text)
 }
 
 /// Returns, for every job in [`JOBS`] and [`PR_ONLY`], whether it runs.
+/// With `full`, every job in [`JOBS`] runs.
 fn select(
     event: &str,
     groups: &[String],
     labels: &[String],
+    full: bool,
 ) -> Result<Vec<(&'static str, bool)>, String> {
     if let Some(unknown) = groups.iter().find(|g| !GROUPS.contains(&g.as_str())) {
         return Err(format!("unknown filter group `{unknown}`"));
     }
     let hit = |names: &[&str]| groups.iter().any(|g| names.contains(&g.as_str()));
     let is_pr = event == "pull_request";
-    let run_all = !is_pr || labels.iter().any(|l| l == FULL_LABEL) || hit(SHARED);
+    let run_all = full || !is_pr || labels.iter().any(|l| l == FULL_LABEL) || hit(SHARED);
     Ok(JOBS
         .iter()
         .map(|&(job, trigger)| (job, run_all || hit(trigger)))
@@ -151,7 +156,7 @@ mod tests {
     }
 
     fn jobs(event: &str, groups: &[&str], labels: &[&str]) -> Vec<(&'static str, bool)> {
-        select(event, &list(groups), &list(labels)).unwrap()
+        select(event, &list(groups), &list(labels), false).unwrap()
     }
 
     #[test]
@@ -203,11 +208,14 @@ mod tests {
         ];
         assert_eq!(jobs("push", &[], &[]), no_pr);
         assert_eq!(jobs("workflow_dispatch", &[], &[]), no_pr);
+        // A call with `full` from a workflow that a pull request started.
+        let called = select("pull_request", &list(&["docs"]), &[], true).unwrap();
+        assert_eq!(called, all);
     }
 
     #[test]
     fn unknown_groups_are_an_error() {
-        assert!(select("pull_request", &list(&["rusty"]), &[]).is_err());
+        assert!(select("pull_request", &list(&["rusty"]), &[], false).is_err());
     }
 
     #[test]

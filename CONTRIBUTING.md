@@ -244,8 +244,47 @@ Large pieces of work have an umbrella issue (label `umbrella`) with sub-issues.
 
 The version lives in `Cargo.toml` (`[workspace.package]`). The Python package takes the same version.
 
-pando follows [Semantic Versioning](https://semver.org). Before 1.0.0, a breaking change raises the minor version (0.1.0 to 0.2.0).
+pando follows [Semantic Versioning](https://semver.org). Before 1.0.0, a breaking change raises the minor version (0.1.0 to 0.2.0), and a `feat` raises the patch version (0.1.0 to 0.1.1).
 
 Once a version is on crates.io, the `semver` job fails a pull request that changes the public Rust API in a way the next version number does not allow. Until the first release it is skipped.
 
-Release automation is not set up yet. It will build the changelog and the release from the commit titles on `main`, which is one more reason the title rules matter.
+### How a release happens
+
+[release-please](https://github.com/googleapis/release-please) reads the commit titles on `main`, which is one more reason the title rules matter.
+
+1. After each merge, it opens or updates one release pull request, `chore(release): release X.Y.Z`. That pull request sets the version in `Cargo.toml` and `Cargo.lock` and adds the new entries to `CHANGELOG.md`. The changelog lists `feat`, `fix`, `perf`, `revert` and `docs`. Other types are left out.
+2. A maintainer merges it when it is time to release. release-please then creates the tag `vX.Y.Z` and a draft GitHub Release.
+3. `.github/workflows/release.yml` runs the whole CI suite on every OS. It then builds the wheels, the sdist and the crate, writes the SBOMs (CycloneDX) and signs build provenance attestations.
+4. The jobs that publish to crates.io and PyPI wait for a maintainer to approve them, in the `crates-io` and `pypi` environments.
+5. When both are published, every file goes into the draft release, and the release is published.
+
+If a job fails, fix the cause and re-run the failed jobs. Nothing reaches a registry before the approval.
+
+### Dry run
+
+A dry run does only step 3: it builds everything a release would and uploads the files as workflow artifacts. It publishes nothing. It runs:
+
+- by hand: **Actions**, **Release**, **Run workflow**,
+- on every pull request that changes `release.yml`, `release-please-config.json` or `.release-please-manifest.json`, which includes the release pull request.
+
+A dry run from a fork stops before the attestations, because a fork gets no signing token.
+
+### First release
+
+Trusted Publishing needs no stored token, but crates.io only allows it for a crate that already exists. So the first release needs these steps once:
+
+1. On crates.io, create an API token with the `publish-new` scope, limited to `pando-db`, that expires in a day.
+2. Add it as the secret `CRATES_IO_TOKEN` in the `crates-io` environment. The publish job uses it when it is set.
+3. After the release, delete the secret and revoke the token. Then add a Trusted Publisher for `pando-db` on crates.io: repository `Diafyx/pando`, workflow `release.yml`, environment `crates-io`.
+
+PyPI allows a pending Trusted Publisher for a new project, so add one for `pando-db` before the first release: owner `Diafyx`, repository `pando`, workflow `release.yml`, environment `pypi`.
+
+### Checking a download
+
+Every release file has a signed build provenance attestation. To check one, with the [GitHub CLI](https://cli.github.com):
+
+```sh
+gh attestation verify pando_db-0.1.0.tar.gz --repo Diafyx/pando
+```
+
+Each release also has the SBOMs (`*.cdx.json`) and the attestation bundles (`*.sigstore.json`).

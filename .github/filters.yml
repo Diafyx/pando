@@ -34,3 +34,6 @@ repo:
   - '.gitignore'
   - '.editorconfig'
   - '_typos.toml'
+  # release.yml reads these; its dry run checks them.
+  - 'release-please-config.json'
+  - '.release-please-manifest.json'
