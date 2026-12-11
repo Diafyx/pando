@@ -9,6 +9,15 @@ on:
   # days without a merge.
   schedule:
     - cron: "23 4 * * *"
+  # The release workflow runs CI before it builds. When a pull request starts
+  # that workflow, github.event_name here is still pull_request, so `full`
+  # makes CI run everything.
+  workflow_call:
+    inputs:
+      full:
+        description: Run every job, whatever the changed paths and labels
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -42,7 +51,8 @@ env:
 jobs:
   # Decides which jobs run. A pull request selects jobs by its changed paths
   # (.github/filters.yml, mapped to jobs in xtask/src/select.rs). Every other
-  # event, and a pull request labelled ci:full, runs everything.
+  # event, a pull request labelled ci:full and a call with input full run
+  # everything.
   changes:
     name: changes
     runs-on: ubuntu-latest
@@ -86,6 +96,7 @@ jobs:
         env:
           CHANGED_GROUPS: ${{ steps.filter.outputs.changes || '[]' }}
           PR_LABELS: ${{ steps.labels.outputs.labels || '[]' }}
+          CI_FULL: ${{ inputs.full && 'true' || 'false' }}
         run: cargo xtask ci-select
 
   # Always runs: formatting, clippy, docs, license files, the filter guard,
@@ -137,7 +148,8 @@ jobs:
   # rust-toolchain.toml names (stable) and with the minimum supported version
   # (rust-version in Cargo.toml). GitHub has few macOS runners, so a pull
   # request skips macOS with the minimum version, unless it is labelled
-  # ci:full. Pushes to main, manual runs and the daily run include it.
+  # ci:full. Pushes to main, manual runs, the daily run and releases include
+  # it.
   rust:
     name: rust (${{ matrix.os }}, ${{ matrix.toolchain }})
     needs: changes
@@ -149,7 +161,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         toolchain: [stable, msrv]
-        exclude: ${{ fromJSON((github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full')) && '[{"os":"macos-latest","toolchain":"msrv"}]' || '[]') }}
+        exclude: ${{ fromJSON((github.event_name == 'pull_request' && !inputs.full && !contains(github.event.pull_request.labels.*.name, 'ci:full')) && '[{"os":"macos-latest","toolchain":"msrv"}]' || '[]') }}
     env:
       TASK: ${{ matrix.toolchain == 'msrv' && 'msrv' || 'test' }}
     steps:
@@ -186,7 +198,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.10", "3.15"]
-        exclude: ${{ fromJSON((github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full')) && '[{"os":"macos-latest","python":"3.10"}]' || '[]') }}
+        exclude: ${{ fromJSON((github.event_name == 'pull_request' && !inputs.full && !contains(github.event.pull_request.labels.*.name, 'ci:full')) && '[{"os":"macos-latest","python":"3.10"}]' || '[]') }}
     env:
       UV_PYTHON: ${{ matrix.python }}
     steps:

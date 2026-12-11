@@ -1,0 +1,415 @@
+name: Release
+
+# release-please keeps one release pull request open (see
+# release-please-config.json). Its version goes in the workspace Cargo.toml,
+# which the crate and the Python package share, and in Cargo.lock. Merging it
+# creates a draft GitHub Release and the tag vX.Y.Z.
+#
+# release-please runs with a GitHub App token, because pull requests and tags
+# created with GITHUB_TOKEN start no workflows: the release pull request would
+# get no CI. Until the App is set up (variable RELEASE_APP_CLIENT_ID), the job
+# is skipped.
+#
+# A dry run builds everything a release would and uploads it as workflow
+# artifacts, but publishes nothing. It runs when started by hand, and on pull
+# requests that change the release files. The release pull request changes
+# the manifest, so it gets a dry run too.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - release-please-config.json
+      - .release-please-manifest.json
+
+permissions: {}
+
+# One release run at a time, so a push cannot update the release pull request
+# while a release is still publishing. A newer run waits; if several wait, only
+# the newest is kept, which is enough because release-please reads the whole
+# history each time. Dry runs use their own group, so they never take the
+# place of a waiting push. A newer push to a pull request cancels its old dry
+# run.
+concurrency:
+  group: release-${{ github.event_name == 'push' && 'publish' || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash # also on Windows
+
+jobs:
+  release-please:
+    name: release-please
+    if: ${{ github.event_name == 'push' && vars.RELEASE_APP_CLIENT_ID != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {} # everything goes through the App token
+    outputs:
+      release: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write # release commits, tags and releases
+          permission-pull-requests: write # opens and updates the release pull request
+          permission-issues: write # labels the release pull request
+      - id: release
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          token: ${{ steps.token.outputs.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  # The whole CI suite on the release commit, every job on every OS. A push
+  # runs it only when release-please created a release; a dry run always does.
+  # release-please is skipped on a dry run, hence !cancelled().
+  test:
+    name: test
+    needs: release-please
+    if: ${{ !cancelled() && (needs.release-please.outputs.release == 'true' || github.event_name != 'push') }}
+    # The caller must grant what the jobs of ci.yml ask for.
+    permissions:
+      contents: read
+      pull-requests: write # ci.yml's pr-size job labels the pull request
+    # GitHub takes ci.yml from the same commit as this file, not from the
+    # checkout. actionlint does not accept the newer $/ form yet.
+    uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
+    with:
+      full: true
+
+  # The version in the workspace Cargo.toml, which the crate and the Python
+  # package share. On a release it must be the version release-please
+  # released. A dry run builds whatever version is there.
+  version:
+    name: version
+    needs: [release-please, test]
+    if: ${{ !cancelled() && needs.test.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: version
+        env:
+          RELEASE: ${{ needs.release-please.outputs.release == 'true' }}
+          RELEASE_VERSION: ${{ needs.release-please.outputs.version }}
+        run: |
+          current=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          if [[ "$RELEASE" == true && "$current" != "$RELEASE_VERSION" ]]; then
+            echo "::error::Cargo.toml has $current, release-please released $RELEASE_VERSION"
+            exit 1
+          fi
+          echo "version=$current" >> "$GITHUB_OUTPUT"
+
+  # One abi3 wheel per platform, for CPython 3.10 and newer. The Linux wheels
+  # are built in the manylinux_2_28 containers (glibc 2.28 or newer). The
+  # macOS x86_64 wheel is cross-compiled on an arm64 runner, because GitHub
+  # has few Intel macOS runners, so it cannot be imported there to test it.
+  wheels:
+    name: wheels (${{ matrix.target }})
+    needs: version
+    if: ${{ !cancelled() && needs.version.result == 'success' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, manylinux: "2_28", smoke: true }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, manylinux: "2_28", smoke: true }
+          - { os: macos-latest, target: aarch64-apple-darwin, manylinux: "", smoke: true }
+          - { os: macos-latest, target: x86_64-apple-darwin, manylinux: "", smoke: false }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, manylinux: "", smoke: true }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # It reads the toolchain from rust-toolchain.toml. The maturin version
+      # matches uv.lock.
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          maturin-version: v1.16.0
+          command: build
+          target: ${{ matrix.target }}
+          manylinux: ${{ matrix.manylinux }}
+          args: --release --locked --out dist
+      # No cache: a release is built and tested from clean downloads.
+      - if: ${{ matrix.smoke }}
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+      # Install the wheel on the oldest supported Python and check its version.
+      - if: ${{ matrix.smoke }}
+        env:
+          UV_PYTHON: "3.10"
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          wheel=$(ls dist/*.whl)
+          uv run --isolated --no-project --with "$wheel" python -c \
+            "import os, pando; assert pando.__version__ == os.environ['VERSION'], pando.__version__"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-wheel-${{ matrix.target }}
+          path: dist/*.whl
+          if-no-files-found: error
+          retention-days: 30
+
+  # The source distribution, for platforms with no wheel.
+  sdist:
+    name: sdist
+    needs: version
+    if: ${{ !cancelled() && needs.version.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          maturin-version: v1.16.0
+          command: sdist
+          args: --out dist
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+      # Build a wheel from the sdist, as pip would, and import it. Without
+      # --locked: the sdist's Cargo.lock still lists the workspace crates that
+      # maturin leaves out, and pip does not pass --locked either.
+      - env:
+          UV_PYTHON: "3.10"
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          uv build --wheel --out-dir sdist-wheel dist/*.tar.gz
+          wheel=$(ls sdist-wheel/*.whl)
+          uv run --isolated --no-project --with "$wheel" python -c \
+            "import os, pando; assert pando.__version__ == os.environ['VERSION'], pando.__version__"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 30
+
+  # The pando-db crate, and the SBOMs. cargo package builds the packed crate
+  # from the clean checkout, so a missing file fails here, not on crates.io.
+  crate:
+    name: crate
+    needs: version
+    if: ${{ !cancelled() && needs.version.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # rustup is on every runner. With no name, it installs the toolchain
+      # that rust-toolchain.toml names.
+      - name: Install Rust
+        run: rustup toolchain install
+      - run: cargo package --locked --package pando-db
+      # Built from source by cargo, which checks the crates.io checksums.
+      - name: Install cargo-cyclonedx
+        run: cargo install cargo-cyclonedx@0.5.10 --locked
+      # cargo-cyclonedx writes one SBOM per workspace crate, next to its
+      # Cargo.toml. Two are released: pando-db for the crate, and
+      # pando-python for the Rust code in the wheels. --target all lists the
+      # dependencies of every platform. The commit time keeps them reproducible.
+      - name: Write the SBOMs
+        run: |
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) \
+            cargo cyclonedx --format json --spec-version 1.6 --target all
+          mkdir sbom
+          mv crates/pando-db/pando-db.cdx.json "sbom/pando-db-$VERSION.cdx.json"
+          mv crates/pando-python/pando-python.cdx.json "sbom/pando-python-$VERSION.cdx.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-crate
+          path: target/package/pando-db-${{ env.VERSION }}.crate
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-sbom
+          path: sbom/
+          if-no-files-found: error
+          retention-days: 30
+
+  # Build provenance for every file, and an SBOM attestation: pando-python's
+  # for the wheels and the sdist, pando-db's for the crate. They are signed
+  # with Sigstore and stored in the repository, so `gh attestation verify`
+  # checks a download. The bundles also go into the release. A pull request
+  # from a fork gets no OIDC token, so its dry run stops before this job.
+  attest:
+    name: attest
+    needs: [version, wheels, sdist, crate]
+    if: >-
+      ${{ !cancelled() && needs.wheels.result == 'success'
+      && needs.sdist.result == 'success' && needs.crate.result == 'success'
+      && (github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # signs the attestations
+      attestations: write # stores them in the repository
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-{wheel-*,sdist}
+          path: python
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-crate
+          path: crate
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-sbom
+          path: sbom
+      - id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            python/*
+            crate/*
+          create-storage-record: false
+      - id: sbom-python
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: python/*
+          sbom-path: sbom/pando-python-${{ env.VERSION }}.cdx.json
+          create-storage-record: false
+      - id: sbom-crate
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: crate/*
+          sbom-path: sbom/pando-db-${{ env.VERSION }}.cdx.json
+          create-storage-record: false
+      - env:
+          PROVENANCE: ${{ steps.provenance.outputs.bundle-path }}
+          SBOM_PYTHON: ${{ steps.sbom-python.outputs.bundle-path }}
+          SBOM_CRATE: ${{ steps.sbom-crate.outputs.bundle-path }}
+        run: |
+          mkdir attestations
+          cp "$PROVENANCE" "attestations/pando-$VERSION.provenance.sigstore.json"
+          cp "$SBOM_PYTHON" "attestations/pando_db-$VERSION.sbom.sigstore.json"
+          cp "$SBOM_CRATE" "attestations/pando-db-$VERSION.crate.sbom.sigstore.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-attestations
+          path: attestations/
+          if-no-files-found: error
+          retention-days: 30
+
+  # Everything below runs only on a real release, never on a dry run. Each
+  # publish job waits for the maintainer's approval in its environment.
+  #
+  # crates.io cannot take a prebuilt .crate, so cargo publish packs and builds
+  # the crate again, from the same commit as the crate job. It uses Trusted
+  # Publishing: the auth step trades the job's OIDC token for a short-lived
+  # crates.io token, which it revokes when the job ends. Trusted Publishing
+  # only works for a crate that already exists, so the first release uses a
+  # CRATES_IO_TOKEN secret in the environment instead, deleted right after.
+  publish-crates-io:
+    name: publish-crates-io
+    needs: [release-please, version, attest]
+    if: >-
+      ${{ !cancelled() && needs.attest.result == 'success'
+      && needs.release-please.outputs.release == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: crates-io
+      url: https://crates.io/crates/pando-db/${{ needs.version.outputs.version }}
+    permissions:
+      contents: read
+      id-token: write # Trusted Publishing
+    env:
+      HAS_TOKEN: ${{ secrets.CRATES_IO_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install
+      - id: auth
+        if: ${{ env.HAS_TOKEN != 'true' }}
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      - name: Publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TOKEN || steps.auth.outputs.token }}
+        run: cargo publish --locked --package pando-db
+
+  # Trusted Publishing: PyPI trusts this workflow file in the pypi
+  # environment. The action also uploads PEP 740 attestations to PyPI.
+  publish-pypi:
+    name: publish-pypi
+    needs: [release-please, version, attest]
+    if: >-
+      ${{ !cancelled() && needs.attest.result == 'success'
+      && needs.release-please.outputs.release == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/pando-db/${{ needs.version.outputs.version }}/
+    permissions:
+      id-token: write # Trusted Publishing
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-{wheel-*,sdist}
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  # Attaches every file to the draft release, then publishes it. The release
+  # stays a draft until both registries have the version, and until here
+  # because an immutable release accepts no new files once published.
+  github-release:
+    name: github-release
+    needs: [release-please, publish-crates-io, publish-pypi]
+    if: >-
+      ${{ !cancelled() && needs.publish-crates-io.result == 'success'
+      && needs.publish-pypi.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # uploads release assets and publishes the release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: assets
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.release-please.outputs.tag }}
+        run: |
+          gh release upload "$TAG" assets/* --repo "$REPO"
+          gh release edit "$TAG" --draft=false --repo "$REPO"
