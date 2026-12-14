@@ -16,7 +16,7 @@ pando-db = { path = "../pando-db" }
 # Valgrind runs only on Linux, so other systems skip the benchmark library.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # Must match the gungraun-runner version CI installs (BENCH_RUNNER_VERSION in ci.yml).
-gungraun = "=0.20.0"
+gungraun = "=0.20.1"
 
 # The library is empty; only `benches/` has benchmarks. Without this, cargo
 # would also pass the Gungraun options to the library's empty test harness.
