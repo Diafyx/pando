@@ -97,6 +97,11 @@ const TASKS: &[Task] = &[
         run: sim,
     },
     Task {
+        name: "model",
+        about: "Run the page map model tests with 100,000 cases (PROPTEST_CASES overrides)",
+        run: model,
+    },
+    Task {
         name: "bench",
         about: "Run the benchmarks and compare them with the merge base (Gungraun)",
         run: bench::run,
@@ -377,6 +382,29 @@ fn sim(root: &Path) -> Result<(), String> {
         cargo(root, &all, &[])?;
     }
     Ok(())
+}
+
+/// Cases the nightly run of the page map model tests tries.
+const MODEL_CASES: &str = "100000";
+
+/// Runs the page map model tests in release mode with [`MODEL_CASES`]
+/// cases, or with `PROPTEST_CASES` if it is set. A plain `cargo xtask test`
+/// runs the same tests with proptest's default of 256 cases.
+fn model(root: &Path) -> Result<(), String> {
+    let cases = env::var("PROPTEST_CASES").unwrap_or_else(|_| MODEL_CASES.to_owned());
+    cargo(
+        root,
+        &[
+            "test",
+            "--release",
+            "--locked",
+            "--package",
+            "pando-db",
+            "--test",
+            "pagemap_model",
+        ],
+        &[("PROPTEST_CASES", &cases)],
+    )
 }
 
 /// The crates that mutation testing changes. Not xtask, which is the build
