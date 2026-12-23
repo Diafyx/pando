@@ -179,10 +179,7 @@ Dependabot and release-please pull requests skip the branch, issue and template 
 
 Dependabot (`.github/dependabot.yml`) looks for new versions of the Rust crates, the Python tools and the GitHub actions every Monday. Minor and patch updates share one pull request per ecosystem, and each major update gets its own. A version must be 14 days old, except for a security fix.
 
-Two things still need a manual change:
-
-- The tool versions in the workflow `env` blocks, such as `CARGO_DENY_VERSION`. Dependabot cannot see them.
-- A `gungraun` update. Set `BENCH_RUNNER_VERSION` in `.github/workflows/ci.yml` to the same version in that pull request, or `bench` fails.
+The tool versions in the workflow `env` blocks, such as `CARGO_DENY_VERSION`, still need a manual change: Dependabot cannot see them. The `bench` job takes the `gungraun-runner` version from `Cargo.lock`, so a `gungraun` update needs nothing more.
 
 ## CI
 

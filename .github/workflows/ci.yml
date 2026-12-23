@@ -38,9 +38,6 @@ env:
   # Built the same way, for the coverage and semver jobs.
   CARGO_LLVM_COV_VERSION: 0.9.2
   CARGO_SEMVER_CHECKS_VERSION: 0.51.0
-  # The bench job's runner. It must match the gungraun version in
-  # crates/pando-bench/Cargo.toml; Gungraun stops with an error if not.
-  BENCH_RUNNER_VERSION: 0.20.0
   # Incremental builds only help when the same files change again.
   CARGO_INCREMENTAL: 0
   CARGO_TERM_COLOR: always
@@ -341,14 +338,28 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends valgrind
+      # Gungraun stops with an error unless its runner has the same version
+      # as the library, so the runner version comes from Cargo.lock. A
+      # gungraun update from Dependabot then needs no other change.
+      - id: gungraun
+        name: Read the gungraun version
+        run: |
+          version=$(awk '/^name = "gungraun"$/ { getline; gsub(/version = |"/, ""); print }' Cargo.lock)
+          if [ -z "$version" ]; then
+            echo "::error::gungraun is not in Cargo.lock"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - id: gungraun-runner
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/gungraun-runner
-          key: gungraun-runner-${{ runner.os }}-${{ env.BENCH_RUNNER_VERSION }}
+          key: gungraun-runner-${{ runner.os }}-${{ steps.gungraun.outputs.version }}
       - name: Install gungraun-runner
         if: steps.gungraun-runner.outputs.cache-hit != 'true'
-        run: cargo install --locked "gungraun-runner@$BENCH_RUNNER_VERSION"
+        env:
+          VERSION: ${{ steps.gungraun.outputs.version }}
+        run: cargo install --locked "gungraun-runner@$VERSION"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |

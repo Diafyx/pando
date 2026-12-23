@@ -41,7 +41,7 @@ pub fn run(root: &Path) -> Result<(), String> {
     )? || crate::tool_missing(
         "gungraun-runner",
         &["--version"],
-        "cargo install gungraun-runner --locked --version <the gungraun version in crates/pando-bench/Cargo.toml>",
+        "cargo install gungraun-runner --locked --version <the gungraun version in Cargo.lock>",
     )? {
         return Ok(());
     }

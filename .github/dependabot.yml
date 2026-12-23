@@ -23,9 +23,6 @@ updates:
     groups:
       cargo-minor:
         update-types: [minor, patch]
-        # Needs the same version in BENCH_RUNNER_VERSION (ci.yml), so its
-        # pull request needs a manual change before `bench` passes.
-        exclude-patterns: [gungraun]
 
   # The developer tools in pyproject.toml.
   - package-ecosystem: uv
