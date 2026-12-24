@@ -139,7 +139,7 @@ const TASKS: &[Task] = &[
 ];
 
 /// The crates whose packages must carry the root license files.
-const PUBLISHED_CRATES: &[&str] = &["crates/pando-db"];
+const PUBLISHED_CRATES: &[&str] = &["crates/pando-db", "crates/pando-vfs-ffi"];
 
 fn main() -> ExitCode {
     let root = workspace_root();
