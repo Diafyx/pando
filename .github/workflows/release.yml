@@ -2,7 +2,7 @@ name: Release
 
 # release-please keeps one release pull request open (see
 # release-please-config.json). Its version goes in the workspace Cargo.toml,
-# which the crate and the Python package share, and in Cargo.lock. Merging it
+# which the crates and the Python package share, and in Cargo.lock. Merging it
 # creates a draft GitHub Release and the tag vX.Y.Z.
 #
 # release-please runs with a GitHub App token, because pull requests and tags
@@ -84,7 +84,7 @@ jobs:
     with:
       full: true
 
-  # The version in the workspace Cargo.toml, which the crate and the Python
+  # The version in the workspace Cargo.toml, which the crates and the Python
   # package share. On a release it must be the version release-please
   # released. A dry run builds whatever version is there.
   version:
@@ -207,8 +207,9 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # The pando-db crate, and the SBOMs. cargo package builds the packed crate
-  # from the clean checkout, so a missing file fails here, not on crates.io.
+  # The crates pando-vfs-ffi and pando-db, and the SBOMs. cargo package builds
+  # each packed crate from the clean checkout, so a missing file fails here,
+  # not on crates.io.
   crate:
     name: crate
     needs: version
@@ -227,25 +228,32 @@ jobs:
       # that rust-toolchain.toml names.
       - name: Install Rust
         run: rustup toolchain install
-      - run: cargo package --locked --package pando-db
+      # Both in one command: pando-db depends on pando-vfs-ffi, which is not
+      # on crates.io yet in this version. Packaged together, cargo checks
+      # pando-db against the pando-vfs-ffi it just packed. pando-db alone
+      # would look for pando-vfs-ffi on crates.io and fail.
+      - run: cargo package --locked --package pando-vfs-ffi --package pando-db
       # Built from source by cargo, which checks the crates.io checksums.
       - name: Install cargo-cyclonedx
         run: cargo install cargo-cyclonedx@0.5.10 --locked
       # cargo-cyclonedx writes one SBOM per workspace crate, next to its
-      # Cargo.toml. Two are released: pando-db for the crate, and
-      # pando-python for the Rust code in the wheels. --target all lists the
-      # dependencies of every platform. The commit time keeps them reproducible.
+      # Cargo.toml. Three are released: one for each crate, and pando-python
+      # for the Rust code in the wheels. --target all lists the dependencies
+      # of every platform. The commit time keeps them reproducible.
       - name: Write the SBOMs
         run: |
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) \
             cargo cyclonedx --format json --spec-version 1.6 --target all
           mkdir sbom
           mv crates/pando-db/pando-db.cdx.json "sbom/pando-db-$VERSION.cdx.json"
+          mv crates/pando-vfs-ffi/pando-vfs-ffi.cdx.json "sbom/pando-vfs-ffi-$VERSION.cdx.json"
           mv crates/pando-python/pando-python.cdx.json "sbom/pando-python-$VERSION.cdx.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-crate
-          path: target/package/pando-db-${{ env.VERSION }}.crate
+          path: |
+            target/package/pando-vfs-ffi-${{ env.VERSION }}.crate
+            target/package/pando-db-${{ env.VERSION }}.crate
           if-no-files-found: error
           retention-days: 30
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -256,10 +264,11 @@ jobs:
           retention-days: 30
 
   # Build provenance for every file, and an SBOM attestation: pando-python's
-  # for the wheels and the sdist, pando-db's for the crate. They are signed
-  # with Sigstore and stored in the repository, so `gh attestation verify`
-  # checks a download. The bundles also go into the release. A pull request
-  # from a fork gets no OIDC token, so its dry run stops before this job.
+  # for the wheels and the sdist, and each crate's own for that crate. They
+  # are signed with Sigstore and stored in the repository, so `gh attestation
+  # verify` checks a download. The bundles also go into the release. A pull
+  # request from a fork gets no OIDC token, so its dry run stops before this
+  # job.
   attest:
     name: attest
     needs: [version, wheels, sdist, crate]
@@ -306,18 +315,26 @@ jobs:
       - id: sbom-crate
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: crate/*
+          subject-path: crate/pando-db-${{ env.VERSION }}.crate
           sbom-path: sbom/pando-db-${{ env.VERSION }}.cdx.json
+          create-storage-record: false
+      - id: sbom-vfs-ffi
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: crate/pando-vfs-ffi-${{ env.VERSION }}.crate
+          sbom-path: sbom/pando-vfs-ffi-${{ env.VERSION }}.cdx.json
           create-storage-record: false
       - env:
           PROVENANCE: ${{ steps.provenance.outputs.bundle-path }}
           SBOM_PYTHON: ${{ steps.sbom-python.outputs.bundle-path }}
           SBOM_CRATE: ${{ steps.sbom-crate.outputs.bundle-path }}
+          SBOM_VFS_FFI: ${{ steps.sbom-vfs-ffi.outputs.bundle-path }}
         run: |
           mkdir attestations
           cp "$PROVENANCE" "attestations/pando-$VERSION.provenance.sigstore.json"
           cp "$SBOM_PYTHON" "attestations/pando_db-$VERSION.sbom.sigstore.json"
           cp "$SBOM_CRATE" "attestations/pando-db-$VERSION.crate.sbom.sigstore.json"
+          cp "$SBOM_VFS_FFI" "attestations/pando-vfs-ffi-$VERSION.crate.sbom.sigstore.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-attestations
@@ -329,11 +346,17 @@ jobs:
   # publish job waits for the maintainer's approval in its environment.
   #
   # crates.io cannot take a prebuilt .crate, so cargo publish packs and builds
-  # the crate again, from the same commit as the crate job. It uses Trusted
+  # the crates again, from the same commit as the crate job. It uses Trusted
   # Publishing: the auth step trades the job's OIDC token for a short-lived
   # crates.io token, which it revokes when the job ends. Trusted Publishing
   # only works for a crate that already exists, so the first release uses a
   # CRATES_IO_TOKEN secret in the environment instead, deleted right after.
+  #
+  # One cargo publish takes both crates: it builds both before it uploads
+  # either, then uploads pando-vfs-ffi first and waits until crates.io serves
+  # it, because pando-db depends on it. It is not atomic, so a crate that is
+  # already on crates.io is left out: re-running a release that failed after
+  # the first upload publishes the rest.
   publish-crates-io:
     name: publish-crates-io
     needs: [release-please, version, attest]
@@ -350,6 +373,7 @@ jobs:
       id-token: write # Trusted Publishing
     env:
       HAS_TOKEN: ${{ secrets.CRATES_IO_TOKEN != '' }}
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -362,7 +386,21 @@ jobs:
       - name: Publish
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TOKEN || steps.auth.outputs.token }}
-        run: cargo publish --locked --package pando-db
+        # The crates.io index has one line per version of a crate, and
+        # answers 404 for a crate it does not have.
+        run: |
+          packages=()
+          for crate in pando-vfs-ffi pando-db; do
+            index=$(curl -sf "https://index.crates.io/pa/nd/$crate" || true)
+            if grep -qF "\"vers\":\"$VERSION\"" <<< "$index"; then
+              echo "$crate $VERSION is already on crates.io"
+            else
+              packages+=(--package "$crate")
+            fi
+          done
+          if (( ${#packages[@]} > 0 )); then
+            cargo publish --locked "${packages[@]}"
+          fi
 
   # Trusted Publishing: PyPI trusts this workflow file in the pypi
   # environment. The action also uploads PEP 740 attestations to PyPI.

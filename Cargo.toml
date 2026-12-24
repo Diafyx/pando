@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/pando-bench", "crates/pando-db", "crates/pando-python", "crates/pando-sim", "xtask"]
+members = ["crates/pando-bench", "crates/pando-db", "crates/pando-python", "crates/pando-sim", "crates/pando-vfs-ffi", "xtask"]
 
 # Shared by every crate. `version` is the only version source: the crate and
 # the Python package always release together with it.
@@ -13,6 +13,14 @@ rust-version = "1.96"
 license = "Apache-2.0"
 authors = ["The pando authors"]
 repository = "https://github.com/Diafyx/pando"
+
+# Workspace crates that a published crate depends on. crates.io needs a
+# version next to the path. It must equal the workspace version above, and
+# release-please updates both (release-please-config.json). Keep the inline
+# table: release.yml and xtask read the workspace version from the line that
+# starts with `version = `.
+[workspace.dependencies]
+pando-vfs-ffi = { path = "crates/pando-vfs-ffi", version = "0.0.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

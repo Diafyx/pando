@@ -18,8 +18,16 @@ include = ["/src/**/*.rs", "/README.md", "/LICENSE", "/NOTICE"]
 name = "pando"
 
 [dependencies]
+# The SQLite VFS glue: turns SQLite's VFS callbacks into a safe Rust trait.
+# Holds all of pando's unsafe code.
+pando-vfs-ffi.workspace = true
+# SQLite itself, built from source (`bundled`) so the build flags in
+# .cargo/config.toml apply, and the connections the VFS opens.
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 
 [dev-dependencies]
+# The sqllogictest runner compares MD5 hashes of query results.
+md-5 = "0.11"
 # Model-based tests of the page map (tests/pagemap_model.rs). Default
 # features off: the tests need no forking or timeouts.
 proptest = { version = "1", default-features = false, features = ["std"] }

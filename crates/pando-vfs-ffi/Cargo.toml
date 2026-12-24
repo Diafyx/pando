@@ -1,0 +1,36 @@
+[package]
+name = "pando-vfs-ffi"
+description = "The SQLite VFS glue of pando: turns SQLite's VFS callbacks into a safe Rust trait"
+readme = "README.md"
+keywords = ["sqlite", "vfs"]
+categories = ["database"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+# What `cargo package` puts in the crate, and so what crates.io publishes.
+include = ["/src/**/*.rs", "/README.md", "/LICENSE", "/NOTICE"]
+
+[dependencies]
+# The SQLite C API: the VFS structs, sqlite3_vfs_register and sqlite3_vfs_find.
+# The same version rusqlite 0.44 uses, so both link one SQLite. `bundled`
+# builds SQLite from source and uses the bindings shipped in the crate, so
+# no build needs bindgen or libclang.
+libsqlite3-sys = { version = "0.41", features = ["bundled"] }
+
+[dev-dependencies]
+# Opens connections on the test VFS.
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+
+# The workspace lints, except that unsafe code is allowed: this crate exists
+# to hold the unsafe code that pando-db forbids. Every unsafe block still
+# needs a `SAFETY:` comment (undocumented_unsafe_blocks).
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "deny"
