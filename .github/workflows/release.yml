@@ -242,6 +242,23 @@ jobs:
           mkdir sbom
           mv crates/pando-db/pando-db.cdx.json "sbom/pando-db-$VERSION.cdx.json"
           mv crates/pando-python/pando-python.cdx.json "sbom/pando-python-$VERSION.cdx.json"
+          # With SOURCE_DATE_EPOCH set, cargo-cyclonedx leaves out
+          # serialNumber, and actions/attest rejects a CycloneDX file without
+          # it. A UUID v5 of the commit and the file name keeps them
+          # reproducible.
+          commit="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$(git rev-parse HEAD)"
+          for file in sbom/*.cdx.json; do
+            python3 - "$file" "$commit#$(basename "$file")" <<'EOF'
+          import json, sys, uuid
+          path, name = sys.argv[1], sys.argv[2]
+          with open(path) as f:
+              bom = json.load(f)
+          bom["serialNumber"] = uuid.uuid5(uuid.NAMESPACE_URL, name).urn
+          with open(path, "w") as f:
+              json.dump(bom, f, indent=2)
+              f.write("\n")
+          EOF
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-crate
