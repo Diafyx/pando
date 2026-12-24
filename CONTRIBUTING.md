@@ -49,6 +49,7 @@ If one of these tools or uv is missing, `cargo xtask` skips its steps and says s
 | `cargo xtask bench` | The benchmarks, compared with the merge base of `origin/main` (Linux only). |
 | `cargo xtask semver` | The public Rust API against the latest release (after the first release). |
 | `cargo xtask msrv` | Tests with the minimum supported Rust version. |
+| `cargo xtask model` | The page map model tests in release mode with 100,000 cases. `PROPTEST_CASES=N` sets another count. CI runs it every night. |
 | `cargo xtask mutants` | Mutation testing of pando-db and pando-sim (cargo-mutants). Slow; CI runs it every night. |
 | `cargo xtask pr-size` | The size label your branch will get. |
 
@@ -200,7 +201,7 @@ GitHub has few macOS runners, so pull requests skip macOS with Rust 1.96 and wit
 
 Two scheduled workflows run checks that are too slow or too early for a pull request. They do not gate pull requests.
 
-- **Nightly** (`.github/workflows/nightly.yml`), every night: 50,000,000 simulation seeds, new ones each night, and mutation testing. Mutation testing makes small changes to the code, such as `<` to `<=`, and fails if one of them passes every test. Exclude a change in `.cargo/mutants.toml` only when no test can catch it, with a comment that says why.
+- **Nightly** (`.github/workflows/nightly.yml`), every night: 50,000,000 simulation seeds, new ones each night, 100,000 cases of the page map model tests, and mutation testing. Mutation testing makes small changes to the code, such as `<` to `<=`, and fails if one of them passes every test. Exclude a change in `.cargo/mutants.toml` only when no test can catch it, with a comment that says why.
 - **Canary** (`.github/workflows/canary.yml`), every Monday: the tests with Rust beta and nightly, Clippy with Rust beta, and the Python package with the next CPython pre-release.
 
 A failure opens one issue labelled `ci:failure`, such as "Nightly failed", or adds a comment to it if it is still open. Close the issue after the fix. To see the issue a failure would open, start the workflow by hand with `dry-run` checked.

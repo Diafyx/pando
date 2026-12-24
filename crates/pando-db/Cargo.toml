@@ -19,5 +19,10 @@ name = "pando"
 
 [dependencies]
 
+[dev-dependencies]
+# Model-based tests of the page map (tests/pagemap_model.rs). Default
+# features off: the tests need no forking or timeouts.
+proptest = { version = "1", default-features = false, features = ["std"] }
+
 [lints]
 workspace = true
