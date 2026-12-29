@@ -11,4 +11,7 @@ exclude_re = [
     # The store with the deliberate bug, used only by the self-test. A
     # mutation keeps it buggy, so the self-test still passes.
     'for Careless>',
+    # The bits that `i` sets are always zero in `base`, so `|` and `^` give
+    # the same result.
+    'replace \| with \^ in child_base',
 ]

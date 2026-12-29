@@ -563,13 +563,13 @@ impl PageStore for RadixMap {
         }
         // Lower the tree to the height the kept pages need, keeping child 0.
         let height = height_for(pages - 1);
-        while root.height > height {
+        for _ in height..root.height {
             root.node = match root.node.as_deref() {
                 Some(Node::Inner(children)) => children[0].clone(),
                 _ => None,
             };
-            root.height -= 1;
         }
+        root.height = root.height.min(height);
         if fits(pages, root.height) {
             trim(&mut root.node, root.height, pages, &mut self.allocs);
         }
@@ -631,27 +631,28 @@ impl RadixMap {
             (b.clone(), a, true)
         };
         let mut extra = DiffOut::default();
-        while tall.height > short.height.max(1) {
+        let lowest = short.height.max(1);
+        for level in (lowest + 1..=tall.height).rev() {
             if let Some(Node::Inner(children)) = tall.node.as_deref() {
                 for (i, child) in children.iter().enumerate().skip(1) {
-                    let base = child_base(0, i, tall.height);
-                    diff_at(child.as_ref(), None, tall.height - 1, base, &mut extra);
+                    let base = child_base(0, i, level);
+                    diff_at(child.as_ref(), None, level - 1, base, &mut extra);
                 }
                 tall.node = children[0].clone();
             } else {
                 tall.node = None;
             }
-            tall.height -= 1;
         }
+        tall.height = tall.height.min(lowest);
+        // Two empty trees have height 0, and diff_at returns at once for
+        // them, so no height check is needed here.
         let mut out = DiffOut::default();
-        if tall.height > 0 {
-            let (x, y) = if flip {
-                (short.node.as_ref(), tall.node.as_ref())
-            } else {
-                (tall.node.as_ref(), short.node.as_ref())
-            };
-            diff_at(x, y, tall.height, 0, &mut out);
-        }
+        let (x, y) = if flip {
+            (short.node.as_ref(), tall.node.as_ref())
+        } else {
+            (tall.node.as_ref(), short.node.as_ref())
+        };
+        diff_at(x, y, tall.height, 0, &mut out);
         extra.pages.sort_unstable();
         out.pages.append(&mut extra.pages);
         out.opened += extra.opened;
@@ -710,5 +711,41 @@ mod tests {
         assert!(!fits(256, 1));
         assert!(fits(u32::MAX, 4));
         assert!(!fits(0, 0));
+    }
+
+    #[test]
+    fn allocation_counters_count_every_new_node() {
+        let mut map = RadixMap::new();
+        let a = map.create_branch();
+        // The first page needs one leaf.
+        map.put(a, 1, &[1; PAGE_SIZE]).unwrap();
+        assert_eq!(map.stats().nodes_allocated, 1);
+        // Page 300 needs a second level: a new root above the old leaf,
+        // and a second leaf.
+        map.put(a, 300, &[1; PAGE_SIZE]).unwrap();
+        let stats = map.stats();
+        assert_eq!(stats.nodes_allocated, 3);
+        assert_eq!(stats.pages_allocated, 2);
+    }
+
+    #[test]
+    fn approx_bytes_adds_up_nodes_pages_and_tables() {
+        let mut map = RadixMap::new();
+        let a = map.create_branch();
+        map.put(a, 1, &[1; PAGE_SIZE]).unwrap();
+        map.put(a, 300, &[1; PAGE_SIZE]).unwrap();
+        map.snapshot(a).unwrap();
+        let stats = map.stats();
+        assert_eq!((stats.live_nodes, stats.live_pages), (3, 2));
+        // The estimate that `stats` makes, written out by hand
+        // so that a change to it is deliberate.
+        let counters = 2 * mem::size_of::<usize>();
+        let entry = mem::size_of::<u64>() + mem::size_of::<Root>();
+        let tables = map.branches.capacity() + map.snapshots.capacity();
+        assert!(tables > 0);
+        assert_eq!(
+            stats.approx_bytes,
+            3 * (mem::size_of::<Node>() + counters) + 2 * (PAGE_SIZE + counters) + tables * entry
+        );
     }
 }
