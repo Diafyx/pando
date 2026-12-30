@@ -2,3 +2,9 @@
 # --locked: never change Cargo.lock as a side effect. After editing a
 # dependency, update the lock file on purpose with `cargo update -p <crate>`.
 xtask = "run --quiet --locked --package xtask --"
+
+[env]
+# Builds the bundled SQLite (libsqlite3-sys) with batch atomic writes, which
+# the VFS's batch atomic commit method needs. Without it SQLite never sends
+# the BEGIN/COMMIT_ATOMIC_WRITE file controls.
+LIBSQLITE3_FLAGS = "-DSQLITE_ENABLE_BATCH_ATOMIC_WRITE"
