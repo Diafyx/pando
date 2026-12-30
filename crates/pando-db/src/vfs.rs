@@ -19,6 +19,16 @@
 //!   out of date. PENDING and EXCLUSIVE never wait for readers.
 //! - Writes go to a buffer private to the file, and reach the branch in one
 //!   step at commit. [`CommitMethod`] picks when that happens.
+//! - SQLite keeps its page cache and its parsed schema between transactions.
+//!   At the start of each read transaction it drops the cache only if bytes
+//!   24..40 of the file (the change counter, the page count and the free
+//!   list) differ from what it saw last, and it reloads the schema only if
+//!   the schema cookie (bytes 40..44) differs. Both values normally only go
+//!   up, but a reset can send them back. So each branch keeps a view epoch:
+//!   the highest change counter and schema cookie its connections may have
+//!   seen. [`BranchVfs::reset`] and every commit make page 1 carry values
+//!   above it when needed, so a connection never mistakes a new state for one
+//!   it has cached.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -28,7 +38,7 @@ use pando_vfs_ffi::{Access, File, FileControl, LockLevel, OpenFlags, Vfs};
 use rusqlite::ffi as vars;
 use rusqlite::{Connection, OpenFlags as ConnectionFlags};
 
-use crate::pagemap::{BranchId, PAGE_SIZE, Page, PageNo, PageStore};
+use crate::pagemap::{BranchId, PAGE_SIZE, Page, PageNo, PageStore, SnapshotId};
 
 /// The result of a VFS call; the error is a SQLite result code.
 type VfsResult<T> = pando_vfs_ffi::Result<T>;
@@ -36,6 +46,17 @@ type VfsResult<T> = pando_vfs_ffi::Result<T>;
 /// [`PAGE_SIZE`] as SQLite takes it in a pragma.
 const PAGE_SIZE_SQL: u16 = 4096;
 const _: () = assert!(PAGE_SIZE_SQL as usize == PAGE_SIZE);
+
+/// Where the database header (the start of page 1) keeps the file change
+/// counter. SQLite adds one at each commit.
+const CHANGE_COUNTER: usize = 24;
+/// Where the header keeps the schema cookie. SQLite adds one at each schema
+/// change.
+const SCHEMA_COOKIE: usize = 40;
+/// Where the header keeps the change counter of the commit that last wrote
+/// the header's page count. SQLite trusts that page count only while this
+/// equals the change counter.
+const VERSION_VALID_FOR: usize = 92;
 
 /// What every file reports. The store is in memory, so a write is atomic,
 /// never changes other bytes, and happens in order.
@@ -74,6 +95,8 @@ pub enum Error {
     UnknownBranch(String),
     /// A branch with this name exists already.
     BranchExists(String),
+    /// The branch has an open write transaction, so it cannot be reset.
+    WriteInProgress(String),
     /// The page store failed.
     Store(crate::pagemap::Error),
 }
@@ -85,6 +108,10 @@ impl fmt::Display for Error {
             Self::NameTaken(name) => write!(f, "a VFS named {name:?} is registered already"),
             Self::UnknownBranch(name) => write!(f, "no branch is named {name:?}"),
             Self::BranchExists(name) => write!(f, "a branch named {name:?} exists already"),
+            Self::WriteInProgress(name) => write!(
+                f,
+                "branch {name:?} has an open write transaction; commit or roll it back first"
+            ),
             Self::Store(e) => write!(f, "page store error: {e:?}"),
         }
     }
@@ -191,13 +218,70 @@ impl<S: PageStore + Send + 'static> BranchVfs<S> {
         if state.branches.contains_key(to) {
             return Err(Error::BranchExists(to.to_owned()));
         }
-        let from_id = state
+        let source = state
             .branches
             .get(from)
-            .ok_or_else(|| Error::UnknownBranch(from.to_owned()))?
-            .id;
+            .ok_or_else(|| Error::UnknownBranch(from.to_owned()))?;
+        let (from_id, epoch) = (source.id, source.epoch);
         let id = state.store.fork(from_id)?;
-        state.branches.insert(to.to_owned(), Branch::new(id));
+        let mut branch = Branch::new(id);
+        // No connection on the new branch has seen anything yet, but the
+        // epoch must not be below the page 1 it starts with.
+        branch.epoch = epoch;
+        state.branches.insert(to.to_owned(), branch);
+        Ok(())
+    }
+
+    /// Saves the committed state of a branch. Writes not yet committed are
+    /// not included.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::UnknownBranch`].
+    pub fn snapshot(&self, branch: &str) -> Result<SnapshotId, Error> {
+        let mut state = self.shared.lock();
+        let id = state
+            .branches
+            .get(branch)
+            .ok_or_else(|| Error::UnknownBranch(branch.to_owned()))?
+            .id;
+        Ok(state.store.snapshot(id)?)
+    }
+
+    /// Makes the branch equal to a snapshot again. The snapshot may come
+    /// from any branch.
+    ///
+    /// Page 1 of the result gets a change counter and a schema cookie above
+    /// the branch's view epoch, written to the store, so every connection
+    /// on the branch drops its page cache and its schema at its next read
+    /// transaction. Apart from these header fields the branch then equals
+    /// the snapshot.
+    ///
+    /// Open read transactions do not block a reset: each keeps reading the
+    /// state it pinned, and sees the reset at its next transaction. It can
+    /// no longer write, as after any commit by another connection.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::UnknownBranch`], [`Error::WriteInProgress`] if a connection
+    /// holds a write transaction on the branch, or [`Error::Store`], for
+    /// example for an unknown snapshot.
+    pub fn reset(&self, branch: &str, to: SnapshotId) -> Result<(), Error> {
+        let mut state = self.shared.lock();
+        let State {
+            store, branches, ..
+        } = &mut *state;
+        let target = branches
+            .get_mut(branch)
+            .ok_or_else(|| Error::UnknownBranch(branch.to_owned()))?;
+        if target.writer.is_some() {
+            return Err(Error::WriteInProgress(branch.to_owned()));
+        }
+        store.reset(target.id, to)?;
+        // New pins must fork the new state, and pinned readers must not
+        // write on top of the old one.
+        target.version += 1;
+        stamp(store, target, true)?;
         Ok(())
     }
 
@@ -216,6 +300,10 @@ impl<S: PageStore + Send + 'static> BranchVfs<S> {
     }
 
     /// Runs `f` on the page store, with the VFS locked.
+    ///
+    /// Change the VFS's branches with [`BranchVfs::reset`], not with
+    /// [`PageStore::reset`] here: open connections could keep serving the
+    /// old state from their caches.
     pub fn with_store<R>(&self, f: impl FnOnce(&mut S) -> R) -> R {
         f(&mut self.shared.lock().store)
     }
@@ -270,13 +358,18 @@ struct State<S> {
 struct Branch {
     /// The branch in the store: always the latest committed state.
     id: BranchId,
-    /// Counts the commits that changed the branch.
+    /// Counts the commits that changed the branch, and the resets.
     version: u64,
     /// The file that holds the RESERVED lock or higher.
     writer: Option<u64>,
     /// Pinned states by version: a fork of the branch and how many files
     /// pin it. Dropped from the store when the last file unpins it.
     views: HashMap<u64, View>,
+    /// The view epoch.
+    epoch: Epoch,
+    /// A reset left the branch with no pages: the next commit that writes
+    /// page 1 must move its values above the epoch, as a reset does.
+    restamp: bool,
 }
 
 impl Branch {
@@ -286,8 +379,90 @@ impl Branch {
             version: 0,
             writer: None,
             views: HashMap::new(),
+            epoch: Epoch::default(),
+            restamp: false,
         }
     }
+}
+
+/// A branch's view epoch: the highest change counter and schema cookie that
+/// page 1 of the branch has held, so the highest any connection on it may
+/// have seen. It only goes up, and while the branch has pages, page 1 of its
+/// latest state holds exactly these values.
+#[derive(Clone, Copy, Default)]
+struct Epoch {
+    counter: u32,
+    cookie: u32,
+}
+
+fn header_field(page: &Page, at: usize) -> u32 {
+    u32::from_be_bytes([page[at], page[at + 1], page[at + 2], page[at + 3]])
+}
+
+fn set_header_field(page: &mut Page, at: usize, value: u32) {
+    page[at..at + 4].copy_from_slice(&value.to_be_bytes());
+}
+
+/// Makes page 1 of the branch's latest state carry a change counter and a
+/// schema cookie that no connection on the branch can have cached with
+/// other content, and raises the epoch to them.
+///
+/// After a reset both always move above the epoch: the state may come from
+/// another branch or from the past, so equal values prove nothing. If the
+/// reset left the branch with no pages, there is no header yet, and the
+/// next commit that writes one gets the same treatment, since SQLite starts
+/// both values from zero on an empty file.
+///
+/// After any other commit SQLite has normally done it already (the counter
+/// is the epoch plus one; the cookie equals the epoch, or is one more after
+/// a schema change). The values are only fixed when they are not, for
+/// example when a connection in `locking_mode=EXCLUSIVE` counts only its
+/// first commit.
+///
+/// A fix always moves the counter too, above both the epoch and the value
+/// SQLite wrote. The writer has page 1 as it wrote it in its cache, and
+/// only a different counter makes it read the fixed page again.
+///
+/// The version-valid-for field moves with the counter only when it matched
+/// it, so SQLite trusts the header's page count exactly when it did before.
+/// Counters wrap after 2^32 commits, as in SQLite itself.
+fn stamp<S: PageStore>(
+    store: &mut S,
+    branch: &mut Branch,
+    reset: bool,
+) -> Result<(), crate::pagemap::Error> {
+    let Some(page) = store.get(branch.id, 1)? else {
+        branch.restamp |= reset;
+        return Ok(());
+    };
+    let reset = reset || branch.restamp;
+    let mut page = *page;
+    let counter = header_field(&page, CHANGE_COUNTER);
+    let cookie = header_field(&page, SCHEMA_COOKIE);
+    let epoch = branch.epoch;
+    let new_cookie = reset || cookie < epoch.cookie;
+    let new = if new_cookie || counter <= epoch.counter {
+        let new = Epoch {
+            counter: counter.max(epoch.counter).wrapping_add(1),
+            cookie: if new_cookie {
+                cookie.max(epoch.cookie).wrapping_add(1)
+            } else {
+                cookie
+            },
+        };
+        if header_field(&page, VERSION_VALID_FOR) == counter {
+            set_header_field(&mut page, VERSION_VALID_FOR, new.counter);
+        }
+        set_header_field(&mut page, CHANGE_COUNTER, new.counter);
+        set_header_field(&mut page, SCHEMA_COOKIE, new.cookie);
+        store.put(branch.id, 1, &page)?;
+        new
+    } else {
+        Epoch { counter, cookie }
+    };
+    branch.epoch = new;
+    branch.restamp = false;
+    Ok(())
 }
 
 struct View {
@@ -420,7 +595,9 @@ impl<S: PageStore> State<S> {
             changed = true;
         }
         if changed {
-            self.branch(name)?.version += 1;
+            let branch = self.branches.get_mut(name).ok_or(vars::SQLITE_IOERR)?;
+            stamp(&mut self.store, branch, false).map_err(io_err)?;
+            branch.version += 1;
         }
         Ok(changed)
     }
@@ -869,6 +1046,26 @@ mod tests {
         assert_eq!((stats.batch_commits, stats.batch_rollbacks), (1, 1));
     }
 
+    /// SQLite before 3.7.0 did not write version-valid-for, so it can
+    /// differ from the change counter. It then stays as it is, and SQLite
+    /// goes on using the file size instead of the header's page count.
+    #[test]
+    fn stamp_keeps_an_old_version_valid_for() {
+        let mut store = RadixMap::new();
+        let mut branch = Branch::new(store.create_branch());
+        let mut page = [0; PAGE_SIZE];
+        set_header_field(&mut page, CHANGE_COUNTER, 5);
+        set_header_field(&mut page, SCHEMA_COOKIE, 1);
+        set_header_field(&mut page, VERSION_VALID_FOR, 3);
+        store.put(branch.id, 1, &page).unwrap();
+        stamp(&mut store, &mut branch, true).unwrap();
+        let page = store.get(branch.id, 1).unwrap().unwrap();
+        assert_eq!(header_field(page, CHANGE_COUNTER), 6);
+        assert_eq!(header_field(page, SCHEMA_COOKIE), 2);
+        assert_eq!(header_field(page, VERSION_VALID_FOR), 3);
+        assert_eq!((branch.epoch.counter, branch.epoch.cookie), (6, 2));
+    }
+
     #[test]
     fn errors_display() {
         let store = crate::pagemap::Error::UnknownBranch(BranchId(3));
@@ -885,6 +1082,10 @@ mod tests {
             (
                 Error::BranchExists("b".into()),
                 "a branch named \"b\" exists already",
+            ),
+            (
+                Error::WriteInProgress("b".into()),
+                "branch \"b\" has an open write transaction; commit or roll it back first",
             ),
             (
                 Error::from(store),

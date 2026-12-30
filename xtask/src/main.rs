@@ -98,7 +98,7 @@ const TASKS: &[Task] = &[
     },
     Task {
         name: "model",
-        about: "Run the page map model tests with 100,000 cases (PROPTEST_CASES overrides)",
+        about: "Run the model tests with 100,000 cases (PROPTEST_CASES overrides)",
         run: model,
     },
     Task {
@@ -384,12 +384,14 @@ fn sim(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Cases the nightly run of the page map model tests tries.
+/// Cases the nightly run of the model tests tries.
 const MODEL_CASES: &str = "100000";
 
-/// Runs the page map model tests in release mode with [`MODEL_CASES`]
-/// cases, or with `PROPTEST_CASES` if it is set. A plain `cargo xtask test`
-/// runs the same tests with proptest's default of 256 cases.
+/// Runs the model tests in release mode with [`MODEL_CASES`] cases, or with
+/// `PROPTEST_CASES` if it is set: the page map against its reference model
+/// (`pagemap_model`) and the random stale cache test of the VFS
+/// (`vfs_stale`). A plain `cargo xtask test` runs the same tests with fewer
+/// cases: proptest's default of 256, and 64 for `vfs_stale`.
 fn model(root: &Path) -> Result<(), String> {
     let cases = env::var("PROPTEST_CASES").unwrap_or_else(|_| MODEL_CASES.to_owned());
     cargo(
@@ -402,6 +404,8 @@ fn model(root: &Path) -> Result<(), String> {
             "pando-db",
             "--test",
             "pagemap_model",
+            "--test",
+            "vfs_stale",
         ],
         &[("PROPTEST_CASES", &cases)],
     )
