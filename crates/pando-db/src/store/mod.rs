@@ -6,9 +6,11 @@
 //! holds a data page, a map node or a catalog node. [`format`](mod@format)
 //! encodes and decodes the blocks, [`crc`] is the checksum they use, and
 //! [`space`] counts the references to each slot and decides which slots a
-//! new write may use.
+//! new write may use. [`durable`] is the store itself: branches and
+//! snapshots in the file, with crash-safe commits.
 
 pub mod crc;
+pub mod durable;
 pub mod format;
 pub mod space;
 

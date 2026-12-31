@@ -12,7 +12,7 @@ use pando::pagemap::{BranchId, Error, PAGE_SIZE, Page, PageNo, PageStore, Snapsh
 type Pages = BTreeMap<PageNo, Page>;
 
 /// The reference page store.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ModelStore {
     branches: BTreeMap<BranchId, Pages>,
     snapshots: BTreeMap<SnapshotId, Pages>,

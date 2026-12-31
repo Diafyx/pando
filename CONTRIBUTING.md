@@ -50,7 +50,7 @@ If one of these tools or uv is missing, `cargo xtask` skips its steps and says s
 | `cargo xtask bench` | The benchmarks, compared with the merge base of `origin/main` (Linux only). |
 | `cargo xtask semver` | The public Rust API against the latest release (after the first release). |
 | `cargo xtask msrv` | Tests with the minimum supported Rust version. |
-| `cargo xtask model` | The model tests in release mode with 100,000 cases: the page map against its reference model, the slot allocator of the durable store against its model, and the random stale cache test of the VFS. `PROPTEST_CASES=N` sets another count. CI runs it every night. |
+| `cargo xtask model` | The model tests in release mode with 100,000 cases: the page map against its reference model, the slot allocator of the durable store against its model, the durable store (with commits, reopens, crashes and failed commits) against the page store model, and the random stale cache test of the VFS. `PROPTEST_CASES=N` sets another count. CI runs it every night. |
 | `cargo xtask fuzz` | Fuzzes each on-disk decoder for 60 seconds (`--time N` for N seconds). Needs nightly and cargo-fuzz. |
 | `cargo xtask mutants` | Mutation testing of pando-db and pando-sim (cargo-mutants). Slow; CI runs it every night. |
 | `cargo xtask pr-size` | The size label your branch will get. |
@@ -218,7 +218,7 @@ GitHub has few macOS runners, so pull requests skip macOS with Rust 1.96 and wit
 
 Two scheduled workflows run checks that are too slow or too early for a pull request. They do not gate pull requests.
 
-- **Nightly** (`.github/workflows/nightly.yml`), every night: 50,000,000 simulation seeds, new ones each night, 100,000 cases of the model tests (the page map, the slot allocator and the stale cache test of the VFS), and mutation testing. Mutation testing makes small changes to the code, such as `<` to `<=`, and fails if one of them passes every test. Exclude a change in `.cargo/mutants.toml` only when no test can catch it, with a comment that says why.
+- **Nightly** (`.github/workflows/nightly.yml`), every night: 50,000,000 simulation seeds, new ones each night, 100,000 cases of the model tests (the page map, the slot allocator, the durable store and the stale cache test of the VFS), and mutation testing. Mutation testing makes small changes to the code, such as `<` to `<=`, and fails if one of them passes every test. Exclude a change in `.cargo/mutants.toml` only when no test can catch it, with a comment that says why.
 - **Canary** (`.github/workflows/canary.yml`), every Monday: the tests with Rust beta and nightly, Clippy with Rust beta, and the Python package with the next CPython pre-release.
 
 A failure opens one issue labelled `ci:failure`, such as "Nightly failed", or adds a comment to it if it is still open. Close the issue after the fix. To see the issue a failure would open, start the workflow by hand with `dry-run` checked.
