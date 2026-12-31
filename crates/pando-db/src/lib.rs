@@ -3,10 +3,12 @@
 //! pando is pre-alpha. The public parts so far are [`io`], the disk
 //! interface that the simulation tests plug into, [`pagemap`], the
 //! in-memory copy-on-write page map that each branch reads and writes, and
-//! [`vfs`], which serves the branches to SQLite.
+//! [`vfs`], which serves the branches to SQLite. [`store`] holds the parts
+//! of durable storage built so far: the on-disk format and its checksum.
 
 #![forbid(unsafe_code)]
 
 pub mod io;
 pub mod pagemap;
+pub mod store;
 pub mod vfs;

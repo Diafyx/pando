@@ -1,0 +1,39 @@
+# Fuzz targets for the on-disk decoders (cargo-fuzz). Not part of the main
+# workspace: they need nightly Rust and libFuzzer. See CONTRIBUTING.md.
+[package]
+name = "pando-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+pando-db = { path = "../crates/pando-db" }
+
+# Its own workspace, so the main workspace and `cargo xtask` never build it.
+[workspace]
+
+[[bin]]
+name = "superblock"
+path = "fuzz_targets/superblock.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "map_node"
+path = "fuzz_targets/map_node.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "catalog_node"
+path = "fuzz_targets/catalog_node.rs"
+test = false
+doc = false
+bench = false

@@ -14,4 +14,11 @@ exclude_re = [
     # The bits that `i` sets are always zero in `base`, so `|` and `^` give
     # the same result.
     'replace \| with \^ in child_base',
+    # The id is the first field of a catalog entry (`cat::ID` is 0), so
+    # `at - cat::ID` is `at + cat::ID`. Given by line, because the other `+`
+    # in these functions must stay tested; update the numbers if they move.
+    'format\.rs:633:24: replace \+ with - in write_catalog',
+    'format\.rs:678:30: replace \+ with - in decode_catalog_node',
+    # The arm before it returns for an equal id, so `<` and `<=` agree.
+    'replace < with <= in check_entries',
 ]

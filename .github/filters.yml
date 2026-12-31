@@ -22,6 +22,8 @@ build:
   - '.gitattributes'
 rust:
   - 'crates/**'
+  # The fuzz targets of the on-disk decoders, a workspace of their own.
+  - 'fuzz/**'
 python:
   - 'python/**'
 docs:
