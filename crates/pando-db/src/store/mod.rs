@@ -4,10 +4,13 @@
 //! The file is a row of 4096-byte slots. Slot `n` starts at byte
 //! `n * 4096`. Slots 0 and 1 hold the two superblocks, and every other slot
 //! holds a data page, a map node or a catalog node. [`format`](mod@format)
-//! encodes and decodes the blocks, and [`crc`] is the checksum they use.
+//! encodes and decodes the blocks, [`crc`] is the checksum they use, and
+//! [`space`] counts the references to each slot and decides which slots a
+//! new write may use.
 
 pub mod crc;
 pub mod format;
+pub mod space;
 
 /// A 4096-byte slot in the container file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

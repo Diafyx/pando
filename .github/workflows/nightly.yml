@@ -57,10 +57,11 @@ jobs:
           restore-keys: cargo-${{ runner.os }}-sim-
       - run: cargo xtask sim --start "$((GITHUB_RUN_NUMBER * NIGHTLY_SEEDS))" --seeds "$NIGHTLY_SEEDS"
 
-  # 100,000 random cases each of the page map against its reference model
-  # and of the stale cache test of the VFS. A failure prints the shrunk
-  # sequence of operations, or the seed and operations of the stale cache
-  # case. The stale cache test takes about 7.5 minutes on a fast machine.
+  # 100,000 random cases each of the page map and of the slot allocator
+  # against their reference models, and of the stale cache test of the VFS.
+  # A failure prints the shrunk sequence of operations, or the seed and
+  # operations of the stale cache case. The stale cache test takes about
+  # 7.5 minutes on a fast machine.
   model:
     name: model
     runs-on: ubuntu-latest

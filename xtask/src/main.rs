@@ -394,9 +394,10 @@ const MODEL_CASES: &str = "100000";
 
 /// Runs the model tests in release mode with [`MODEL_CASES`] cases, or with
 /// `PROPTEST_CASES` if it is set: the page map against its reference model
-/// (`pagemap_model`) and the random stale cache test of the VFS
-/// (`vfs_stale`). A plain `cargo xtask test` runs the same tests with fewer
-/// cases: proptest's default of 256, and 64 for `vfs_stale`.
+/// (`pagemap_model`), the slot allocator against its model (`space_model`)
+/// and the random stale cache test of the VFS (`vfs_stale`). A plain
+/// `cargo xtask test` runs the same tests with fewer cases: proptest's
+/// default of 256, and 64 for `vfs_stale`.
 fn model(root: &Path) -> Result<(), String> {
     let cases = env::var("PROPTEST_CASES").unwrap_or_else(|_| MODEL_CASES.to_owned());
     cargo(
@@ -409,6 +410,8 @@ fn model(root: &Path) -> Result<(), String> {
             "pando-db",
             "--test",
             "pagemap_model",
+            "--test",
+            "space_model",
             "--test",
             "vfs_stale",
         ],

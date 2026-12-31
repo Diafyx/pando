@@ -4,7 +4,8 @@
 //! interface that the simulation tests plug into, [`pagemap`], the
 //! in-memory copy-on-write page map that each branch reads and writes, and
 //! [`vfs`], which serves the branches to SQLite. [`store`] holds the parts
-//! of durable storage built so far: the on-disk format and its checksum.
+//! of durable storage built so far: the on-disk format, its checksum and
+//! the slot allocator.
 
 #![forbid(unsafe_code)]
 
