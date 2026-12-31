@@ -394,8 +394,9 @@ const MODEL_CASES: &str = "100000";
 
 /// Runs the model tests in release mode with [`MODEL_CASES`] cases, or with
 /// `PROPTEST_CASES` if it is set: the page map against its reference model
-/// (`pagemap_model`), the slot allocator against its model (`space_model`)
-/// and the random stale cache test of the VFS (`vfs_stale`). A plain
+/// (`pagemap_model`), the slot allocator against its model (`space_model`),
+/// the durable store against the page store model (`durable_model`) and
+/// the random stale cache test of the VFS (`vfs_stale`). A plain
 /// `cargo xtask test` runs the same tests with fewer cases: proptest's
 /// default of 256, and 64 for `vfs_stale`.
 fn model(root: &Path) -> Result<(), String> {
@@ -412,6 +413,8 @@ fn model(root: &Path) -> Result<(), String> {
             "pagemap_model",
             "--test",
             "space_model",
+            "--test",
+            "durable_model",
             "--test",
             "vfs_stale",
         ],

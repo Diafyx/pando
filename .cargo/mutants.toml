@@ -21,4 +21,17 @@ exclude_re = [
     'format\.rs:678:30: replace \+ with - in decode_catalog_node',
     # The arm before it returns for an equal id, so `<` and `<=` agree.
     'replace < with <= in check_entries',
+    # A valid superblock holds a generation of its slot's parity, so two
+    # valid superblocks never hold the same generation.
+    'replace > with >= in DurableStore<S>::open',
+    # The tree never grows or never shrinks, so the loop never ends: the
+    # test run hangs and cargo-mutants reports a timeout, not a miss.
+    'replace \+= with \*= in DurableStore<S>::write',
+    'replace -= with /= in DurableStore<S>::diff',
+    # Both trees are empty at height 0, and diff_at returns at once for two
+    # empty subtrees. By line: the other `>` in diff must stay tested.
+    'durable\.rs:1484:24: replace > with >= in DurableStore<S>::diff',
+    # Without the arm two empty subtrees are walked to the leaves, finding
+    # nothing: only slower, so cargo-mutants reports a timeout.
+    'delete match arm \(None, None\) in DurableStore<S>::diff_at',
 ]
