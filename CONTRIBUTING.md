@@ -49,7 +49,7 @@ If one of these tools or uv is missing, `cargo xtask` skips its steps and says s
 | `cargo xtask bench` | The benchmarks, compared with the merge base of `origin/main` (Linux only). |
 | `cargo xtask semver` | The public Rust API against the latest release (after the first release). |
 | `cargo xtask msrv` | Tests with the minimum supported Rust version. |
-| `cargo xtask model` | The page map model tests in release mode with 100,000 cases. `PROPTEST_CASES=N` sets another count. CI runs it every night. |
+| `cargo xtask model` | The model tests in release mode with 100,000 cases: the page map against its reference model, and the random stale cache test of the VFS. `PROPTEST_CASES=N` sets another count. CI runs it every night. |
 | `cargo xtask mutants` | Mutation testing of pando-db and pando-sim (cargo-mutants). Slow; CI runs it every night. |
 | `cargo xtask pr-size` | The size label your branch will get. |
 
@@ -201,7 +201,7 @@ GitHub has few macOS runners, so pull requests skip macOS with Rust 1.96 and wit
 
 Two scheduled workflows run checks that are too slow or too early for a pull request. They do not gate pull requests.
 
-- **Nightly** (`.github/workflows/nightly.yml`), every night: 50,000,000 simulation seeds, new ones each night, 100,000 cases of the page map model tests, and mutation testing. Mutation testing makes small changes to the code, such as `<` to `<=`, and fails if one of them passes every test. Exclude a change in `.cargo/mutants.toml` only when no test can catch it, with a comment that says why.
+- **Nightly** (`.github/workflows/nightly.yml`), every night: 50,000,000 simulation seeds, new ones each night, 100,000 cases of the model tests (the page map and the stale cache test of the VFS), and mutation testing. Mutation testing makes small changes to the code, such as `<` to `<=`, and fails if one of them passes every test. Exclude a change in `.cargo/mutants.toml` only when no test can catch it, with a comment that says why.
 - **Canary** (`.github/workflows/canary.yml`), every Monday: the tests with Rust beta and nightly, Clippy with Rust beta, and the Python package with the next CPython pre-release.
 
 A failure opens one issue labelled `ci:failure`, such as "Nightly failed", or adds a comment to it if it is still open. Close the issue after the fix. To see the issue a failure would open, start the workflow by hand with `dry-run` checked.
@@ -240,7 +240,7 @@ Large pieces of work have an umbrella issue (label `umbrella`) with sub-issues.
 
 ## Releases
 
-The version lives in `Cargo.toml` (`[workspace.package]`). The Python package takes the same version.
+The version lives in `Cargo.toml` (`[workspace.package]`). Every crate and the Python package take the same version. The `version` of `pando-vfs-ffi` in `[workspace.dependencies]` must equal it, and release-please updates both.
 
 pando follows [Semantic Versioning](https://semver.org). Before 1.0.0, a breaking change raises the minor version (0.1.0 to 0.2.0), and a `feat` raises the patch version (0.1.0 to 0.1.1).
 
@@ -252,11 +252,11 @@ Once a version is on crates.io, the `semver` job fails a pull request that chang
 
 1. After each merge, it opens or updates one release pull request, `chore(release): release X.Y.Z`. That pull request sets the version in `Cargo.toml` and `Cargo.lock` and adds the new entries to `CHANGELOG.md`. The changelog lists `feat`, `fix`, `perf`, `revert` and `docs`. Other types are left out.
 2. A maintainer merges it when it is time to release. release-please then creates the tag `vX.Y.Z` and a draft GitHub Release.
-3. `.github/workflows/release.yml` runs the whole CI suite on every OS. It then builds the wheels, the sdist and the crate, writes the SBOMs (CycloneDX) and signs build provenance attestations.
+3. `.github/workflows/release.yml` runs the whole CI suite on every OS. It then builds the wheels, the sdist and the crates (`pando-vfs-ffi` and `pando-db`), writes the SBOMs (CycloneDX) and signs build provenance attestations.
 4. The jobs that publish to crates.io and PyPI wait for a maintainer to approve them, in the `crates-io` and `pypi` environments.
 5. When both are published, every file goes into the draft release, and the release is published.
 
-If a job fails, fix the cause and re-run the failed jobs. Nothing reaches a registry before the approval.
+If a job fails, fix the cause and re-run the failed jobs. Nothing reaches a registry before the approval. The crates.io job publishes `pando-vfs-ffi` first, because `pando-db` depends on it. If it fails after that upload, a re-run skips the crate that is already on crates.io.
 
 ### Dry run
 
@@ -269,11 +269,13 @@ A dry run from a fork stops before the attestations, because a fork gets no sign
 
 ### First release
 
-Trusted Publishing needs no stored token, but crates.io only allows it for a crate that already exists. So the first release needs these steps once:
+Trusted Publishing needs no stored token, but crates.io only allows it for a crate that already exists. pando publishes two crates, `pando-vfs-ffi` and `pando-db`, so the first release needs these steps once:
 
-1. On crates.io, create an API token with the `publish-new` scope, limited to `pando-db`, that expires in a day.
+1. On crates.io, create an API token with the `publish-new` scope, limited to the crates `pando-vfs-ffi` and `pando-db`, that expires in a day.
 2. Add it as the secret `CRATES_IO_TOKEN` in the `crates-io` environment. The publish job uses it when it is set.
-3. After the release, delete the secret and revoke the token. Then add a Trusted Publisher for `pando-db` on crates.io: repository `Diafyx/pando`, workflow `release.yml`, environment `crates-io`.
+3. After the release, delete the secret and revoke the token. Then add a Trusted Publisher on crates.io for each of the two crates: repository `Diafyx/pando`, workflow `release.yml`, environment `crates-io`.
+
+The same steps apply once to any crate published for the first time later.
 
 PyPI allows a pending Trusted Publisher for a new project, so add one for `pando-db` before the first release: owner `Diafyx`, repository `pando`, workflow `release.yml`, environment `pypi`.
 

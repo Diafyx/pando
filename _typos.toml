@@ -2,4 +2,5 @@
 # Documentation: https://github.com/crate-ci/typos
 
 [files]
-extend-exclude = ["LICENSE", "crates/*/LICENSE", "Cargo.lock"]
+# The sqllogictest scripts are copied unchanged from upstream.
+extend-exclude = ["LICENSE", "crates/*/LICENSE", "Cargo.lock", "crates/pando-db/tests/slt"]

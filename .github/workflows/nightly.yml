@@ -1,9 +1,9 @@
 name: Nightly
 
 # Checks that are too slow for a pull request: a long simulation run on new
-# seeds every night, 100,000 cases of the page map model tests, and mutation
-# testing. They do not gate pull requests. A failure opens one "Nightly
-# failed" issue, or comments on it if it is open.
+# seeds every night, 100,000 cases of the model tests, and mutation testing.
+# They do not gate pull requests. A failure opens one "Nightly failed"
+# issue, or comments on it if it is open.
 on:
   schedule:
     - cron: "47 2 * * *"
@@ -57,8 +57,10 @@ jobs:
           restore-keys: cargo-${{ runner.os }}-sim-
       - run: cargo xtask sim --start "$((GITHUB_RUN_NUMBER * NIGHTLY_SEEDS))" --seeds "$NIGHTLY_SEEDS"
 
-  # The page map against its reference model, 100,000 random cases. A
-  # failure prints the shrunk sequence of operations.
+  # 100,000 random cases each of the page map against its reference model
+  # and of the stale cache test of the VFS. A failure prints the shrunk
+  # sequence of operations, or the seed and operations of the stale cache
+  # case. The stale cache test takes about 7.5 minutes on a fast machine.
   model:
     name: model
     runs-on: ubuntu-latest
