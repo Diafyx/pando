@@ -1,0 +1,6 @@
+# Made by cargo fuzz: build output, the growing corpus, crash inputs and
+# coverage data. A crash worth keeping becomes a unit test instead.
+/target/
+/corpus/
+/artifacts/
+/coverage/

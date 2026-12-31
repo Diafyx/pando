@@ -107,6 +107,11 @@ const TASKS: &[Task] = &[
         run: bench::run,
     },
     Task {
+        name: "fuzz",
+        about: "Fuzz the on-disk decoders, 60 seconds each (`--time N` for N seconds)",
+        run: fuzz,
+    },
+    Task {
         name: "mutants",
         about: "Check that the tests catch small changes to the code (cargo-mutants)",
         run: mutants,
@@ -409,6 +414,50 @@ fn model(root: &Path) -> Result<(), String> {
         ],
         &[("PROPTEST_CASES", &cases)],
     )
+}
+
+/// The fuzz targets in `fuzz/`, one per on-disk decoder.
+const FUZZ_TARGETS: &[&str] = &["superblock", "map_node", "catalog_node"];
+
+/// Seconds `cargo xtask fuzz` runs each target, unless `--time N` is given.
+const FUZZ_SECONDS: &str = "60";
+
+/// Runs each fuzz target in turn with cargo-fuzz, which needs a nightly
+/// toolchain. A crash stops the run; libFuzzer saves the input in
+/// `fuzz/artifacts/<target>/` and prints how to replay it.
+fn fuzz(root: &Path) -> Result<(), String> {
+    let extra: Vec<String> = env::args().skip(2).collect();
+    let seconds = match extra.as_slice() {
+        [] => FUZZ_SECONDS,
+        [flag, n] if flag == "--time" && n.parse::<u32>().is_ok() => n.as_str(),
+        _ => return Err("usage: cargo xtask fuzz [--time SECONDS]".to_owned()),
+    };
+    if tool_missing(
+        "cargo",
+        &["+nightly", "fuzz", "--version"],
+        "rustup toolchain install nightly, then cargo install cargo-fuzz --locked",
+    )? {
+        return Ok(());
+    }
+    let time = format!("-max_total_time={seconds}");
+    for target in FUZZ_TARGETS {
+        // Plain `cargo`, not $CARGO: `+nightly` needs the rustup proxy.
+        run(
+            root,
+            "cargo",
+            &[
+                "+nightly",
+                "fuzz",
+                "run",
+                target,
+                "--",
+                &time,
+                "-max_len=4096",
+            ],
+            &[],
+        )?;
+    }
+    Ok(())
 }
 
 /// The crates that mutation testing changes. Not xtask, which is the build

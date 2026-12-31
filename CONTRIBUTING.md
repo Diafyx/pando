@@ -23,6 +23,7 @@ Optional:
 - [cargo-deny](https://github.com/EmbarkStudios/cargo-deny): `cargo install cargo-deny --locked`.
 - [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov), for `cargo xtask coverage`: `cargo install cargo-llvm-cov --locked`, then `rustup component add llvm-tools`.
 - [cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks), for `cargo xtask semver`: `cargo install cargo-semver-checks --locked`.
+- A nightly toolchain and [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz), for `cargo xtask fuzz`: `rustup toolchain install nightly --profile minimal`, then `cargo install cargo-fuzz --locked`.
 - The minimum supported Rust version, to run `cargo xtask msrv`: `rustup toolchain install 1.96 --profile minimal`.
 
 If one of these tools or uv is missing, `cargo xtask` skips its steps and says so. CI always runs them.
@@ -50,6 +51,7 @@ If one of these tools or uv is missing, `cargo xtask` skips its steps and says s
 | `cargo xtask semver` | The public Rust API against the latest release (after the first release). |
 | `cargo xtask msrv` | Tests with the minimum supported Rust version. |
 | `cargo xtask model` | The model tests in release mode with 100,000 cases: the page map against its reference model, and the random stale cache test of the VFS. `PROPTEST_CASES=N` sets another count. CI runs it every night. |
+| `cargo xtask fuzz` | Fuzzes each on-disk decoder for 60 seconds (`--time N` for N seconds). Needs nightly and cargo-fuzz. |
 | `cargo xtask mutants` | Mutation testing of pando-db and pando-sim (cargo-mutants). Slow; CI runs it every night. |
 | `cargo xtask pr-size` | The size label your branch will get. |
 
@@ -83,6 +85,21 @@ All disk access in pando goes through the traits in `pando::io`. The `pando-sim`
 - When a seed fails, the message shows the seed and the exact command to replay it, for example `cargo xtask sim --store careful --seed 1234`.
 - Code that writes to disk must follow the rules in the `pando::io` docs. The main one: a write is durable only after a later `sync` returns `Ok`.
 - If you change the simulation on purpose, the test `same_result_on_every_platform` fails with the new digest. Update the value in the same pull request.
+
+### Fuzzing
+
+`fuzz/` holds one [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) target per on-disk decoder: `superblock`, `map_node` and `catalog_node`. Each one decodes any input of up to 4096 bytes, padded with zeros to a block. If the input decodes, the target checks that encoding it gives back the same bytes. The superblock target also tries each input with its checksum fixed, so the fuzzer reaches the checks after it.
+
+`fuzz/` is a workspace of its own, because cargo-fuzz needs nightly Rust. `cargo xtask` and CI do not build it. To fuzz:
+
+```sh
+cargo xtask fuzz                                         # each target for 60 seconds
+cargo xtask fuzz --time 300                              # each target for 5 minutes
+cargo +nightly fuzz run map_node -- -max_len=4096        # one target until it fails or you stop it
+cargo +nightly fuzz run map_node fuzz/artifacts/map_node/<file>   # replay a crash
+```
+
+A crash input is saved in `fuzz/artifacts/<target>/`. Fix the bug and add the input as a unit test in `crates/pando-db/src/store/format/tests.rs`; the corpus and artifacts folders are not committed.
 
 ### Benchmarks
 
